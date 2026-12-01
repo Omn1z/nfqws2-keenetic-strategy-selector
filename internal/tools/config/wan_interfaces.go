@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -87,6 +88,124 @@ type wanAssignment struct {
 	value    string
 	quote    byte
 	literal  bool
+}
+
+// ShellConfigValues returns quoted assignment words without evaluating shell.
+// This also permits simple $VARIABLE references used by the vendor MODE_* keys.
+func ShellConfigValues(source string) (map[string]string, error) {
+	assignments, safe, err := shellConfigAssignments(source)
+	if err != nil {
+		return nil, err
+	}
+	if !safe {
+		return nil, fmt.Errorf("конфиг содержит shell-команды или сложные выражения")
+	}
+	out := make(map[string]string, len(assignments))
+	for _, a := range assignments {
+		out[a.key] = source[a.from:a.to]
+	}
+	return out, nil
+}
+
+// PatchShellConfigValues preserves comments, unrelated settings and the final
+// managed service block. Inputs must be assignment-only shell configurations.
+func PatchShellConfigValues(source string, values map[string]string) (string, error) {
+	assignments, safe, err := shellConfigAssignments(source)
+	if err != nil {
+		return "", err
+	}
+	if !safe {
+		return "", fmt.Errorf("конфиг содержит shell-команды или сложные выражения")
+	}
+	for key, value := range values {
+		parsed, err := ShellConfigValues(key + "=" + value + "\n")
+		if err != nil || len(parsed) != 1 || parsed[key] != value {
+			return "", fmt.Errorf("некорректное значение %s", key)
+		}
+	}
+	seen := map[string]bool{}
+	var out strings.Builder
+	start := 0
+	for _, a := range assignments {
+		if value, ok := values[a.key]; ok {
+			out.WriteString(source[start:a.from])
+			out.WriteString(value)
+			start = a.to
+			seen[a.key] = true
+		}
+	}
+	out.WriteString(source[start:])
+	result := out.String()
+	// Append missing base assignments before the final service overrides.
+	from, _, managed, err := ManagedServiceConfigRange(result)
+	if err != nil {
+		return "", err
+	}
+	if !managed {
+		from = len(result)
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		if !seen[key] {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	var extra strings.Builder
+	for _, key := range keys {
+		extra.WriteString(key + "=" + values[key] + "\n")
+	}
+	if extra.Len() == 0 {
+		return result, nil
+	}
+	return strings.TrimRight(result[:from], "\n") + "\n" + extra.String() + result[from:], nil
+}
+
+// OrderShellConfigKeys keeps MODE_ALL -> MODE_LIST -> MODE_AUTO expansion
+// correct when an older vendor config declared these variables in another order.
+func OrderShellConfigKeys(source string, keys []string) (string, error) {
+	assignments, safe, err := shellConfigAssignments(source)
+	if err != nil {
+		return "", err
+	}
+	if !safe {
+		return "", fmt.Errorf("конфиг содержит shell-команды или сложные выражения")
+	}
+	selected := map[string]bool{}
+	for _, key := range keys {
+		selected[key] = true
+	}
+	values := map[string]string{}
+	var out strings.Builder
+	start, insertion := 0, -1
+	for _, a := range assignments {
+		if !selected[a.key] {
+			continue
+		}
+		from := strings.LastIndex(source[:a.from], "\n") + 1
+		to, _ := wanStatementEnd(source, from)
+		if to < len(source) {
+			to++
+		}
+		out.WriteString(source[start:from])
+		if insertion < 0 {
+			insertion = out.Len()
+		}
+		values[a.key] = source[a.from:a.to]
+		start = to
+	}
+	if insertion < 0 {
+		return source, nil
+	}
+	out.WriteString(source[start:])
+	result := out.String()
+	var block strings.Builder
+	for _, key := range keys {
+		if value, ok := values[key]; ok {
+			block.WriteString(key + "=" + value + "\n")
+		}
+	}
+	return result[:insertion] + block.String() + result[insertion:], nil
 }
 
 func splitWANInterfaces(value string) ([]string, error) {

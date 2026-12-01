@@ -5,9 +5,15 @@ have zero audit findings. The emitted browser module graph also rejects
 `picomatch`, `fdir` and `tinyglobby`; the router ships the embedded browser UI,
 not the Vite development server or Node build dependencies.
 
-## Temporary build-only exception
+## Expired historical build-only exception
 
-Until **2026-11-25 00:00:00 UTC**, one exception covers
+Reviewed on **2026-12-01**: both the full and production-only npm audits return
+zero findings. GitHub withdrew
+[GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
+on 2026-11-18. No audit exception is needed for this release.
+
+The previous exception expired at **2026-11-25 00:00:00 UTC** and has not been
+extended. Its guard remains fail-closed if the finding reappears. It covered
 [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf), the
 single-branch repeated-extglob ReDoS in `picomatch <=4.0.7`. The current lockfile
 contains `picomatch 4.0.4` only as a development dependency through Vite,
@@ -30,4 +36,4 @@ tests, bundle graph checks and both audits. Remove the exception policy and
 its documentation once the full audit is clean. Do not use `npm audit fix
 --force` to downgrade Vite or disable the remaining security gates. The
 [official registry metadata](https://registry.npmjs.org/picomatch/latest)
-currently reports 4.0.7; the guard rechecks it for each affected build.
+reported 4.0.7 on 2026-12-01; the guard rechecks it for each affected build.

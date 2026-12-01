@@ -13,10 +13,39 @@ import (
 )
 
 func (s *Server) serviceStrategiesRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/nfqws2/standard-strategies", s.getStandardStrategies)
+	m.HandleFunc("POST /api/nfqws2/standard-strategies", s.saveStandardStrategies)
 	m.HandleFunc("GET /api/nfqws2/service-strategies", s.getServiceStrategies)
 	m.HandleFunc("POST /api/nfqws2/service-strategies", s.saveServiceStrategies)
 	m.HandleFunc("POST /api/nfqws2/service-strategies/preview", s.previewServiceStrategies)
 	m.HandleFunc("POST /api/nfqws2/service-strategies/check", s.checkServiceDomains)
+}
+
+func (s *Server) getStandardStrategies(w http.ResponseWriter, r *http.Request) {
+	state, err := s.app.Nfqws2StandardStrategies()
+	if err != nil {
+		serviceStrategiesError(w, err)
+		return
+	}
+	writeJSON(w, 200, state)
+}
+
+func (s *Server) saveStandardStrategies(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var in struct {
+		Enabled  bool   `json:"enabled"`
+		Revision string `json:"revision"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		serviceStrategiesError(w, err)
+		return
+	}
+	state, err := s.app.SaveNfqws2StandardStrategies(in.Enabled, in.Revision)
+	if err != nil {
+		serviceStrategiesError(w, err)
+		return
+	}
+	writeJSON(w, 200, state)
 }
 
 func serviceStrategiesError(w http.ResponseWriter, err error) {

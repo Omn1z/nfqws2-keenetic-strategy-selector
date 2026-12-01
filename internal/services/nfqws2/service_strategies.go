@@ -52,7 +52,11 @@ func (m *Manager) serviceStrategiesLocation() assetLocation {
 
 func (m *Manager) serviceStrategiesRead() (serviceStrategiesDocument, []byte, []byte, error) {
 	doc := serviceStrategiesDocument{Services: []ServiceStrategy{}}
-	data, _, err := readAssetLocation(m.serviceStrategiesLocation())
+	conf, err := readCapped(m.cfg.Nfqws2Conf)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return doc, nil, nil, err
+	}
+	data, err := readServiceDocument(m.serviceStrategiesLocation(), conf, filepath.Join(filepath.Dir(m.cfg.Nfqws2Conf), "lists"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return doc, nil, nil, err
 	}
@@ -63,10 +67,6 @@ func (m *Manager) serviceStrategiesRead() (serviceStrategiesDocument, []byte, []
 	}
 	if doc.Services == nil {
 		doc.Services = []ServiceStrategy{}
-	}
-	conf, err := readCapped(m.cfg.Nfqws2Conf)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return doc, nil, nil, err
 	}
 	return doc, data, conf, nil
 }
@@ -208,15 +208,15 @@ func applyServiceFiles(updates []serviceFileUpdate) error {
 		before = append(before, previous{u, data, mode, err == nil})
 	}
 	for i, u := range updates {
-		if err := writeAssetLocation(u.loc, u.data, u.mode); err != nil {
+		if err := writeServiceUpdate(u.loc, u.data, u.mode); err != nil {
 			var rollback []error
-			for j := i - 1; j >= 0; j-- {
+			for j := i; j >= 0; j-- {
 				p := before[j]
 				var e error
 				if p.exists {
-					e = writeAssetLocation(p.update.loc, p.data, p.mode)
+					e = writeServiceUpdate(p.update.loc, p.data, p.mode)
 				} else {
-					e = removeAssetLocation(p.update.loc)
+					e = removeServiceUpdate(p.update.loc)
 				}
 				if e != nil {
 					rollback = append(rollback, e)
@@ -300,12 +300,15 @@ func (m *Manager) ServiceStrategiesApplied(revision string) error {
 	if err != nil {
 		return err
 	}
-	return writeAssetLocation(m.serviceStrategiesLocation(), append(data, '\n'), 0600)
+	return writeServiceUpdate(m.serviceStrategiesLocation(), append(data, '\n'), 0600)
 }
 
 // Base ports/strategies may have changed in the raw editor. Regenerate the
 // override immediately before a full start so it uses those current values.
 func (m *Manager) PrepareServiceStrategies() error {
+	if _, err := m.PrepareStandardStrategies(); err != nil {
+		return err
+	}
 	state, err := m.ServiceStrategies()
 	if err != nil {
 		return err

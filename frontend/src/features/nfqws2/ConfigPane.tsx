@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { Field, Input } from "@/components/ui/form";
 import { CodeEditor } from "./CodeEditor";
+import { StandardStrategies } from "./StandardStrategies";
 import { configMode, parseConfigAssignments, patchConfigMode, patchConfigValue, type ConfigMode } from "./configEditor";
 
 const CONF = "nfqws2.conf";
@@ -87,6 +88,7 @@ export function ConfigPane({ restart, canRestart = true }: { restart: () => Prom
   const mode = configMode(parsed.assignments.get("NFQWS_EXTRA_ARGS"));
 
   return <>
+    <StandardStrategies disabled={busy || dirty} restart={restart} canRestart={canRestart} />
     {(remoteChanged || loadError || editorError || parsed.warning) && <Card><div className="space-y-2 text-xs text-warn" role="status">
       {remoteChanged && <p>Файлы на роутере изменились. Ваш черновик сохранён; перед записью проверьте изменения или загрузите файл заново.</p>}
       {loadError && <p>{loadError}</p>}{editorError && <p>{editorError}</p>}{parsed.warning && <p>{parsed.warning}</p>}

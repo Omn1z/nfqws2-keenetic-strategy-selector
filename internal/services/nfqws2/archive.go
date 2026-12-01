@@ -22,6 +22,7 @@ import (
 )
 
 const serviceStrategiesArchiveName = "nfqws2-service-strategies.json"
+const standardStrategiesArchiveName = "nfqws2-standard-strategies.json"
 
 type archiveEntry struct {
 	data           []byte
@@ -116,6 +117,11 @@ func sortedArchiveNames(files archiveFiles) []string {
 // Service definitions live outside the engine directory. Reserve one exact ZIP
 // entry without exposing the selector's data directory through the file editor.
 func (m *Manager) strategyArchiveLocation(name string) (assetLocation, error) {
+	if name == standardStrategiesArchiveName {
+		loc := m.standardLocation()
+		loc.kind = "service"
+		return loc, nil
+	}
 	if name == serviceStrategiesArchiveName {
 		loc := m.serviceStrategiesLocation()
 		loc.kind = "service"
@@ -149,6 +155,11 @@ func validateStrategyArchiveLimits(files archiveFiles) error {
 // The document is authoritative; importing a generated block alone cannot
 // recover editable groups and would be silently undone by the next restart.
 func (m *Manager) prepareStrategyArchiveServices(files archiveFiles) error {
+	if entry, ok := files[standardStrategiesArchiveName]; ok {
+		if err := validateStandardDocument(entry.data); err != nil {
+			return fmt.Errorf("%s: %w", standardStrategiesArchiveName, err)
+		}
+	}
 	entry, hasDocument := files[serviceStrategiesArchiveName]
 	if !hasDocument {
 		_, _, managed, err := config.ManagedServiceConfigRange(string(files["nfqws2.conf"].data))
@@ -194,6 +205,11 @@ func (m *Manager) prepareStrategyArchiveServices(files archiveFiles) error {
 }
 
 func prepareStrategyArchiveAgainstCurrent(files, current archiveFiles) error {
+	if _, incoming := files[standardStrategiesArchiveName]; !incoming {
+		if _, exists := current[standardStrategiesArchiveName]; exists {
+			files[standardStrategiesArchiveName] = archiveEntry{data: []byte(`{"enabled":false}`), mode: 0600}
+		}
+	}
 	if _, incoming := files[serviceStrategiesArchiveName]; !incoming {
 		if _, exists := current[serviceStrategiesArchiveName]; exists {
 			// A pre-services snapshot represents a global-only strategy. Clear
@@ -237,6 +253,13 @@ func (m *Manager) collectArchiveLocked() (archiveFiles, error) {
 	}
 	if err == nil {
 		out[serviceStrategiesArchiveName] = archiveEntry{data: data, mode: mode}
+	}
+	data, mode, err = readAssetLocation(m.standardLocation())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil {
+		out[standardStrategiesArchiveName] = archiveEntry{data: data, mode: mode}
 	}
 	if err := validateStrategyArchiveLimits(out); err != nil {
 		return nil, err

@@ -160,6 +160,14 @@ func (s *Store) WriteBytes(rel string, data []byte) error {
 	return s.withExclusiveLocked(func() error { return s.writeLocked(rel, data, 0o644, false) })
 }
 
+// WriteSecretBytes retains exact JSON bytes and private permissions while using
+// registered configuration validation, recovery generations and conflict checks.
+func (s *Store) WriteSecretBytes(rel string, data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withExclusiveLocked(func() error { return s.writeLocked(rel, data, 0o600, false) })
+}
+
 // WithExclusive fences raw archive restoration against all Store writers,
 // including another panel/CLI process. fn must not call Store methods.
 func (s *Store) WithExclusive(fn func() error) error {

@@ -1,6 +1,10 @@
 package app
 
-import "nfqws2strategy/internal/services/nfqws2"
+import (
+	"fmt"
+
+	"nfqws2strategy/internal/services/nfqws2"
+)
 
 // The nfqws2 engine's file management + version/update/reload now lives in
 // internal/nfqws2. These type aliases + thin delegators keep the App method
@@ -28,7 +32,31 @@ func (a *App) Nfqws2FileBytes(kind, name string) ([]byte, string, error) {
 func (a *App) Nfqws2Version() Nfqws2VersionInfo     { return a.nfqws2.Version() }
 func (a *App) Nfqws2CheckUpdate() Nfqws2VersionInfo { return a.nfqws2.CheckUpdate() }
 func (a *App) Nfqws2Update() (string, error) {
-	return a.withNfqws2PackageUpdate(func() (string, error) { return a.nfqws2.Update() })
+	return a.withNfqws2PackageUpdate(func() (string, error) {
+		out, err := a.nfqws2.Update()
+		if err != nil {
+			return out, err
+		}
+		changed, err := a.nfqws2.PrepareStandardStrategies()
+		if err != nil {
+			return out, err
+		}
+		if changed && !a.nfqws2ManuallyOff() {
+			result := a.restartNfqws2Raw()
+			if !result.OK {
+				return out, fmt.Errorf("стандартные стратегии сохранены; перезапуск NFQWS2: %s", result.Detail)
+			}
+		}
+		return out, nil
+	})
+}
+
+func (a *App) Nfqws2StandardStrategies() (nfqws2.StandardStrategiesState, error) {
+	return a.nfqws2.StandardStrategies()
+}
+
+func (a *App) SaveNfqws2StandardStrategies(enabled bool, revision string) (nfqws2.StandardStrategiesState, error) {
+	return a.nfqws2.SaveStandardStrategies(enabled, revision)
 }
 func (a *App) Nfqws2Reload() error {
 	resume, err := a.suspendNfqws2Acceleration()

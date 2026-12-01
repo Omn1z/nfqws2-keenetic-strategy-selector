@@ -161,6 +161,7 @@ func TestServiceStrategiesRoutesRejectOversizedBodies(t *testing.T) {
 		{"/api/nfqws2/service-strategies/check", `{"domains":["` + strings.Repeat("x", 33<<10) + `"]}`},
 		{"/api/nfqws2/service-strategies", `{"services":[],"revision":"` + strings.Repeat("x", (2<<20)+1) + `"}`},
 		{"/api/nfqws2/service-strategies/preview", `{"services":[],"revision":"` + strings.Repeat("x", (2<<20)+1) + `"}`},
+		{"/api/nfqws2/standard-strategies", `{"enabled":true,"revision":"` + strings.Repeat("x", 4097) + `"}`},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.payload))
