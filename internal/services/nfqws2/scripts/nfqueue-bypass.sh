@@ -67,7 +67,7 @@ cleanup() {
   fi
   [ "$stage_owned" != 1 ] || ipset destroy "$STAGE" 2>/dev/null || true
   if [ -n "$work" ]; then
-    rm -f "$work/linear" "$work/sets" "$work/transport" "$work/restore"
+    rm -f "$work/linear" "$work/sets" "$work/transport" "$work/voice" "$work/restore"
     rmdir "$work" 2>/dev/null || true
   fi
   rm -f "$lock/pid"
@@ -89,6 +89,29 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/nfqws-bypass.XXXXXX") || exit 1
 : > "$work/linear"
 : > "$work/sets"
 : > "$work/transport"
+: > "$work/voice"
+# New Keenetic packages intercept replies after reverse NAT. Voice can break
+# even with lua-desync=pass: keep the Cloudflare voice port range outside the
+# queue itself, in both directions. Other UDP/TCP strategies remain unchanged.
+# Read the optional literal setting as data; never source the user's config.
+voice_mode=auto
+if [ -r "$BASE/nfqws2.conf" ]; then
+  voice_mode=$(awk '
+    BEGIN { mode="auto" }
+    /^[ \t]*N2S_DISCORD_UDP_BYPASS[ \t]*=/ {
+      sub(/^[^=]*=[ \t]*/, ""); sub(/[ \t]*#.*/, ""); gsub(/^[ \t]+|[ \t\r]+$/, "")
+      if ($0 == "0" || $0 == "\"0\"" || $0 == "\0470\047") mode="0"
+      else if ($0 == "1" || $0 == "\"1\"" || $0 == "\0471\047") mode="1"
+      else mode="invalid"
+    }
+    END { print mode }
+  ' "$BASE/nfqws2.conf") || exit 1
+fi
+case "$voice_mode" in auto|0|1) ;; *) echo 'NFQUEUE bypass: invalid N2S_DISCORD_UDP_BYPASS (expected 0 or 1)' >&2; exit 1 ;; esac
+if [ "$voice_mode" = 1 ] || { [ "$voice_mode" = auto ] && $CMD -w -t "$TABLE" -C FORWARD -j "$PRE" 2>/dev/null; }; then
+  printf '%s\n' "-A $BYPASS -p udp --dport 19294:19344 -j ACCEPT" \
+    "-A $BYPASS -p udp --sport 19294:19344 -j ACCEPT" > "$work/voice"
+fi
 set --
 for file in "$LIST/nfqueue_bypass_ips.list" "$LIST/nfqueue_bypass_resolved.list"; do
   [ ! -r "$file" ] || set -- "$@" "$file"
@@ -160,6 +183,7 @@ if command -v ipset >/dev/null 2>&1; then
   fi
 fi
 printf '*%s\n:%s - [0:0]\n' "$TABLE" "$BYPASS" > "$work/restore"
+cat "$work/voice" >> "$work/restore" || exit 1
 cat "$work/transport" >> "$work/restore" || exit 1
 if [ "$use_sets" = 1 ]; then
   ipset -exist restore < "$work/sets" || { echo "NFQUEUE bypass: cannot stage $SET" >&2; exit 1; }

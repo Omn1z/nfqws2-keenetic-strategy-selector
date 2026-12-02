@@ -66,10 +66,7 @@ func (a *App) restartNfqws2Raw() ServiceResult {
 	}
 	init := shell.Quote(a.Cfg.Nfqws2Init)
 	script := init + " stop 2>&1 || true\n" +
-		"killall nfqws2 2>/dev/null\n" +
-		"killall nfqws2.real 2>/dev/null\n" +
-		"killall nfqws2-keenetic 2>/dev/null\n" +
-		"sleep 2\n" +
+		nfqws2ReapScript +
 		"rm -f " + shell.Quote(a.Cfg.Nfqws2Conf+".run") + "\n" +
 		init + " start 2>&1\nsleep 1\n" + nfqws2StartedCheck
 	logbuf.Append("system", "info", "restart nfqws2 (recovery)…")
@@ -118,7 +115,7 @@ func (a *App) nfqws2StartRaw() ServiceResult {
 		serviceRevision = state.Revision
 	}
 	init := shell.Quote(a.Cfg.Nfqws2Init)
-	script := "for n in nfqws2 nfqws2.real nfqws2-keenetic; do killall \"$n\" 2>/dev/null; done\nsleep 1\nrm -f " + shell.Quote(a.Cfg.Nfqws2Conf+".run") + "\n" + init + " start 2>&1\nsleep 1\n" + nfqws2StartedCheck
+	script := nfqws2ReapScript + "rm -f " + shell.Quote(a.Cfg.Nfqws2Conf+".run") + "\n" + init + " start 2>&1\nsleep 1\n" + nfqws2StartedCheck
 	result := a.nfqws2Ctl("start", script)
 	if result.OK {
 		if err := a.nfqws2.ServiceStrategiesApplied(serviceRevision); err != nil {
@@ -130,6 +127,16 @@ func (a *App) nfqws2StartRaw() ServiceResult {
 }
 
 const nfqws2StartedCheck = "if ! pidof nfqws2 nfqws2.real nfqws2-keenetic >/dev/null 2>&1; then echo 'NFQWS2 не запущен: проверьте параметры стратегий и журнал движка'; exit 1; fi\n"
+
+// rawsend can be stuck waiting for buffers retained by NFQUEUE. SIGTERM is
+// handled by that process but cannot unwind the blocked send. Reap only the
+// exact engine names already used by Stop, then refuse to bind a second daemon
+// while a previous one still owns its sockets. Never matches the panel binary.
+const nfqws2ReapScript = "for n in nfqws2 nfqws2.real nfqws2-keenetic; do killall \"$n\" 2>/dev/null || true; done\n" +
+	"for attempt in 1 2; do pidof nfqws2 nfqws2.real nfqws2-keenetic >/dev/null 2>&1 || break; sleep 1; done\n" +
+	"for n in nfqws2 nfqws2.real nfqws2-keenetic; do for pid in $(pidof \"$n\" 2>/dev/null); do kill -9 \"$pid\" 2>/dev/null || true; done; done\n" +
+	"for attempt in 1 2 3; do pidof nfqws2 nfqws2.real nfqws2-keenetic >/dev/null 2>&1 || break; sleep 1; done\n" +
+	"if pidof nfqws2 nfqws2.real nfqws2-keenetic >/dev/null 2>&1; then echo 'NFQWS2: зависший процесс не завершён; новая копия не запущена'; exit 1; fi\n"
 
 // The upstream S51 init's stop is fragile on installations where the actual
 // binary is "nfqws2.real" (an Entware wrapper) and/or where the pidfile got

@@ -566,7 +566,7 @@ func (m *Manager) RestoreBypass() error {
 			return err
 		}
 	}
-	if !hasList {
+	if !hasList && !needsVoiceCompatibility(m.cfg.Nfqws2Conf, m.cfg.Nfqws2Init) {
 		return nil
 	}
 	cacheInfo, err := os.Stat(cache)

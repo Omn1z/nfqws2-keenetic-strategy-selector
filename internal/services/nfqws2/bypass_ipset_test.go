@@ -106,7 +106,7 @@ iptables() {
     -F) case "$5" in n2s_nfqb_[0-9]*) : ;; *) return 98 ;; esac ;;
     -X) rm -f "$TESTROOT/probe" ;;
     -A) case "$5" in n2s_nfqb_[0-9]*) [ "$MODE" != no-kernel-match ] ;; *) return 98 ;; esac ;;
-    -C) [ "$MODE" != missing-jumps ] ;;
+    -C) if [ "$5" = FORWARD ]; then [ "$MODE" = after-nat ]; else [ "$MODE" != missing-jumps ]; fi ;;
     *) echo "unexpected mock iptables: $*" >&2; return 97 ;;
   esac
 }
@@ -146,6 +146,11 @@ func runMockBypass(t *testing.T, family, mode, ips, resolved string, transport .
 	}
 	if len(transport) > 0 {
 		if err := os.WriteFile(filepath.Join(dir, transportEndpointsFile), []byte(transport[0]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(transport) > 1 {
+		if err := os.WriteFile(filepath.Join(dir, "nfqws2.conf"), []byte(transport[1]), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

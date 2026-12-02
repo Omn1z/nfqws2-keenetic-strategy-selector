@@ -288,6 +288,19 @@ func (a *Adapter) firewallReady(ctx context.Context, family string) bool {
 
 func firewallReady(ctx context.Context, family string, queue int) bool {
 	for _, x := range []struct{ parent, chain, match, direction string }{{"POSTROUTING", postChain, "mark", "original"}, {"PREROUTING", preChain, "connmark", "reply"}} {
+		// A queue jump alone is not healthy: recapturing nfqws2's raw packets
+		// retains their socket buffers in NFQUEUE and can block rawsend forever.
+		if _, err := command(ctx, family, "-w", "-t", "mangle", "-C", x.chain, "-m", "mark", "--mark", "0x40000000/0x40000000", "-j", "ACCEPT"); err != nil {
+			return false
+		}
+		if x.chain == postChain {
+			if _, err := command(ctx, family, "-w", "-t", "mangle", "-C", x.chain, "-j", "CONNMARK", "--set-xmark", routeSelector(0)); err != nil {
+				return false
+			}
+		}
+		if _, err := command(ctx, family, "-w", "-t", "mangle", "-C", x.chain, "-j", "ACCEPT"); err != nil {
+			return false
+		}
 		if _, err := command(ctx, family, "-w", "-t", "mangle", "-C", x.parent, "-m", x.match, "--mark", routeSelector(0), "-j", x.chain); err != nil {
 			return false
 		}

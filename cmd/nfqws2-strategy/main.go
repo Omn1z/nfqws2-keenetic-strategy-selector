@@ -196,10 +196,13 @@ func cmdServe(args []string) {
 	}
 	a.SetPanelListener(srv)
 	log.Printf("nfqws2-strategy %s listening on %s (data: %s)", version, srv.Address(), cfg.DataDir)
+	startupCtx, cancelStartup := context.WithCancel(context.Background())
+	defer cancelStartup()
 	go func() {
 		if err := a.RestoreNfqws2Bypass(); err != nil {
 			log.Printf("NFQUEUE bypass startup restore: %v", err)
 		}
+		a.RecoverNfqws2StartupStall(startupCtx)
 	}()
 
 	sigc := make(chan os.Signal, 1)
@@ -210,6 +213,7 @@ func cmdServe(args []string) {
 		log.Println("serve:", err)
 	}
 	log.Println("shutting down...")
+	cancelStartup()
 	a.Shutdown()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
