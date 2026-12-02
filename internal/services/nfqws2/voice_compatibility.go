@@ -2,10 +2,31 @@ package nfqws2
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"nfqws2strategy/internal/tools/config"
 )
+
+// PrepareVoiceCompatibility installs persistence before an explicit start too:
+// a fresh/manual-OFF installation may not have had live parent chains during
+// startup RestoreBypass. This only writes hooks and never starts the engine.
+func (m *Manager) PrepareVoiceCompatibility() error {
+	m.bypassMu.Lock()
+	defer m.bypassMu.Unlock()
+	if !needsVoiceCompatibility(m.cfg.Nfqws2Conf, m.cfg.Nfqws2Init) {
+		return nil
+	}
+	dir := filepath.Dir(m.cfg.Nfqws2Conf)
+	helper := filepath.Join(dir, "nfqws-strategy-bypass.sh")
+	if err := ensureBypassScript(helper); err != nil {
+		return err
+	}
+	if err := ensureBypassPersistence(dir, m.cfg.Nfqws2Init, helper); err != nil {
+		return err
+	}
+	return ensureBypassInitHook(m.cfg.Nfqws2Init, helper)
+}
 
 // Ensure a fresh installation also installs compatibility hooks when the user
 // has no bypass lists or VPN endpoints. Existing installations take the usual

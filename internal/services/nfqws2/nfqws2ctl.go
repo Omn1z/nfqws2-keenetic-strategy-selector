@@ -785,6 +785,9 @@ func nfqws2InstallCommand(pm, pkg string, apk bool) (script, label string) {
 // reapplyBypassAfterUpdate repairs the upstream NFQWS2 init script after a
 // package update on either router family and restores the configured bypass.
 func (m *Manager) reapplyBypassAfterUpdate() error {
+	if needsVoiceCompatibility(m.cfg.Nfqws2Conf, m.cfg.Nfqws2Init) {
+		return m.ApplyBypass()
+	}
 	confDir := stdpath.Dir(m.cfg.Nfqws2Conf)
 	bypass := stdpath.Join(confDir, "nfqws-strategy-bypass.sh")
 	for _, name := range []string{bypass, stdpath.Join(confDir, "lists", "nfqueue_bypass_domains.list"), stdpath.Join(confDir, "lists", "nfqueue_bypass_ips.list")} {

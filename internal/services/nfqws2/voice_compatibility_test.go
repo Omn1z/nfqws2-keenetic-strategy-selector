@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"nfqws2strategy/internal/tools/config"
 )
 
 func TestVoiceCompatibilityDetectsFreshKeeneticInstall(t *testing.T) {
@@ -30,6 +32,45 @@ func TestVoiceCompatibilityDetectsFreshKeeneticInstall(t *testing.T) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestVoiceCompatibilityFreshStartPreparesHooksWithoutLists(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "nfqws2")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Nfqws2Conf = filepath.Join(dir, "nfqws2.conf")
+	cfg.Nfqws2Init = filepath.Join(root, "S51nfqws2")
+	if err := os.WriteFile(cfg.Nfqws2Conf, []byte("NFQUEUE_NUM=300\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	init := "#!/bin/sh\nfirewall_iptables() { iptables -C FORWARD -j $IPT_GROUP_PRE; }\nsystem_config() { :; }\nstart() {\n  firewall_iptables\n  system_config\n}\n"
+	if err := os.WriteFile(cfg.Nfqws2Init, []byte(init), 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := New(cfg)
+	for i := 0; i < 2; i++ {
+		if err := m.PrepareVoiceCompatibility(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Join(dir, "nfqws-strategy-bypass.sh"), keeneticBypassHookPath(dir)} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wire, err := os.ReadFile(cfg.Nfqws2Init)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(wire), "# nfqws2-strategy: reapply NFQUEUE bypass") != 1 {
+		t.Fatal("missing or duplicated startup hook")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lists")); !os.IsNotExist(err) {
+		t.Fatal("preparation created/changed user lists")
 	}
 }
 

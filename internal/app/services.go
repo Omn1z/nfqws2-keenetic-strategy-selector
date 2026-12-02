@@ -54,6 +54,9 @@ func (a *App) RestartServices(names []string) []ServiceResult {
 // other stale nfqws2): stop (drops the firewall), `killall nfqws2` (exact process-name
 // match — never this binary), then start fresh.
 func (a *App) restartNfqws2Raw() ServiceResult {
+	if err := a.nfqws2.PrepareVoiceCompatibility(); err != nil {
+		return ServiceResult{Name: "nfqws2", Detail: err.Error()}
+	}
 	if err := a.nfqws2.PrepareServiceStrategies(); err != nil {
 		return ServiceResult{Name: "nfqws2", OK: false, Detail: err.Error()}
 	}
@@ -104,6 +107,9 @@ func (a *App) restartSocks5() ServiceResult {
 // queue) then starts. Nfqws2Stop stops and reaps. These back the dashboard
 // NFQWS2 Start/Stop controls; the router is never rebooted.
 func (a *App) nfqws2StartRaw() ServiceResult {
+	if err := a.nfqws2.PrepareVoiceCompatibility(); err != nil {
+		return ServiceResult{Name: "nfqws2", Detail: err.Error()}
+	}
 	if err := a.nfqws2.PrepareServiceStrategies(); err != nil {
 		return ServiceResult{Name: "nfqws2", OK: false, Detail: err.Error()}
 	}
