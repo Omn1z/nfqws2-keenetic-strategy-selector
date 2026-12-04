@@ -381,10 +381,10 @@ func (m *Manager) validateStandardConfig(source string, missingLists []serviceFi
 		`[ -z "$NFQWS_ARGS_CUSTOM" ] || args="$args $NFQWS_ARGS_CUSTOM --new"` + "\n" +
 		`[ -z "$NFQWS_ARGS_UDP" ] || args="$args $NFQWS_ARGS_UDP --new"` + "\n" +
 		`[ -z "$NFQWS_ARGS_QUIC" ] || args="$args $NFQWS_ARGS_QUIC $NFQWS_ARGS_IPSET --new $NFQWS_ARGS_QUIC $NFQWS_EXTRA_ARGS --new"` + "\n" +
-		`exec "$1" --dry-run --user="$USER" --qnum="$NFQUEUE_NUM" $args $NFQWS_ARGS $NFQWS_ARGS_IPSET --new $NFQWS_ARGS $NFQWS_EXTRA_ARGS`
+		"exec " + shell.Quote(m.cfg.NfqwsBin) + ` --dry-run --user="$USER" --qnum="$NFQUEUE_NUM" $args $NFQWS_ARGS $NFQWS_ARGS_IPSET --new $NFQWS_ARGS $NFQWS_EXTRA_ARGS`
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "sh", "-c", script, "nfqws2-standard", m.cfg.NfqwsBin).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "sh", "-c", script, "nfqws2-standard").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("стандартные стратегии не прошли проверку движка: %w: %.2000s", err, strs.LastLines(strings.TrimSpace(string(out)), 10))
 	}

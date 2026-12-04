@@ -82,6 +82,7 @@ type automationRuntime struct {
 	serviceMu        sync.Mutex               // serialize explicit controls, watchdog and automatic applies
 	serviceOps       *nfqws2ServiceOperations // optional pure operations for lifecycle tests
 	serviceNeedsStop bool                     // retry failed process/firewall cleanup while manual OFF is retained
+	standardFollower nfqws2StandardFollower   // protected by serviceMu
 	state            AutomationState
 	stopCh           chan struct{}
 
@@ -188,6 +189,7 @@ func (a *App) automationStep() {
 	unhealthy := rt.unhealthyStreak >= confirmTicks
 	rt.mu.Unlock()
 	a.enforceNfqws2Automation(mode, unhealthy, hAge)
+	a.followNfqws2StandardStrategies()
 
 	// Periodic re-pick requires the master switch, a healthy AWG connection,
 	// and no scan currently in flight.

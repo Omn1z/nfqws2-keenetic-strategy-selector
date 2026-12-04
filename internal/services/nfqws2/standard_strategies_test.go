@@ -276,3 +276,19 @@ func TestDisabledStandardStrategiesIgnoreUnreadableVendorFiles(t *testing.T) {
 		t.Fatalf("disabled automation inspected vendor file: %v %v", changed, err)
 	}
 }
+
+func TestStandardStrategiesValidationUsesExactEnginePath(t *testing.T) {
+	m, _ := standardFixture(t)
+	engine := filepath.Join(t.TempDir(), "engine ' $NFQWS_BIN")
+	if err := os.Rename(m.cfg.NfqwsBin, engine); err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.NfqwsBin = engine
+	state, err := m.StandardStrategies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.SaveStandardStrategies(true, state.Revision); err != nil {
+		t.Fatalf("exact engine path was not executed: %v", err)
+	}
+}

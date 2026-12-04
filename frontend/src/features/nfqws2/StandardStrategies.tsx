@@ -24,7 +24,7 @@ export function StandardStrategies({ disabled, restart, canRestart }: { disabled
   }, []);
   const apply = async (enabled: boolean) => {
     if (!state || busy || disabled) return;
-    if (enabled && !await confirmDialog({ title: "Применить стандартные стратегии NFQWS2?", body: "Базовые стратегии HTTP(S), QUIC и UDP будут перенесены из нового шаблона пакета. Настройки роутера, списки, пользовательские профили и сервисы сохранятся; порты будут объединены. Перед заменой создаётся архив для отката и выполняется проверка движком. Автоперенос будет включён для следующих обновлений через панель и запусков службы.", confirmLabel: "Применить" })) return;
+    if (enabled && !await confirmDialog({ title: "Применить стандартные стратегии NFQWS2?", body: "Базовые стратегии HTTP(S), QUIC и UDP будут перенесены из нового шаблона пакета. Настройки роутера, списки, пользовательские профили и сервисы сохранятся; порты будут объединены. Перед заменой создаётся архив для отката и выполняется проверка движком. Автоперенос будет включён и для обновлений вне панели. Работающая служба перезапустится после проверки нового шаблона.", confirmLabel: "Применить" })) return;
     setBusy(true);
     try {
       setState(await api<State>("POST", "/api/nfqws2/standard-strategies", { enabled, revision: state.revision }, { timeoutMs: 60000 }));
@@ -44,9 +44,9 @@ export function StandardStrategies({ disabled, restart, canRestart }: { disabled
     {state?.source && <p className="mt-2 text-xs text-muted">Шаблон: {state.source}</p>}
     {!!state?.timestamp_fixes && <p className="mt-2 text-xs text-muted">Добавлена защита {state.timestamp_fixes} fake-пакетов для соединений без TCP Timestamp, включая Windows. Это предотвращает обрыв TLS при использовании новых стандартных стратегий.</p>}
     {state && !state.available && <p className="mt-2 text-xs text-muted">Новый шаблон пакета не найден. Он появляется после обновления NFQWS2, когда текущий конфиг отличается от стандартного.</p>}
-    {state?.enabled && <p className="mt-2 text-xs text-muted">Новые шаблоны применяются после обновления пакета через панель и перед запуском или перезапуском службы. Выключение автопереноса сохраняет текущие стратегии.</p>}
+    {state?.enabled && <p className="mt-2 text-xs text-muted">Новые шаблоны применяются после обновления пакета и перед запуском службы. Обновления вне панели подхватываются автоматически для работающего NFQWS2 после завершения opkg/apk и двух проверок с интервалом 30 секунд. Выключение автопереноса сохраняет текущие стратегии.</p>}
     {state?.modified && <p className="mt-2 text-xs text-warn" role="status">Базовые стратегии или порты изменены вручную. Автоперенос приостановлен. Для возобновления повторно примените стандартные стратегии или выключите автоперенос.</p>}
-    {state?.pending && !state.modified && <p className="mt-2 text-xs text-muted">Обнаружен новый шаблон. Он будет проверен и перенесён при следующем запуске службы.</p>}
+    {state?.pending && !state.modified && <p className="mt-2 text-xs text-muted">Обнаружен новый шаблон. Работающая служба подхватит его автоматически после проверки; для выключенной службы перенос выполнится при запуске через панель.</p>}
     {disabled && <p className="mt-2 text-xs text-muted">Сначала сохраните или отмените правки конфига.</p>}
     {error && <div className="mt-2 text-xs text-warn" role="alert">{error}<Button mini variant="ghost" disabled={busy} onClick={() => { void load(); }}>Обновить состояние</Button></div>}
   </Card>;
