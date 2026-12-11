@@ -98,15 +98,15 @@ func engineRouterMemoryBuildCurrent(bi *debug.BuildInfo) bool {
 // Protocol support alone does not identify a patched engine: we rebuild the
 // same upstream revision with the lock in internal/services/awg/engine-deps.mod.
 func engineSecurityBuildCurrent(bi *debug.BuildInfo) bool {
-	if !goversion.IsValid(bi.GoVersion) || goversion.Compare(bi.GoVersion, "go1.26.11") < 0 {
+	if !goversion.IsValid(bi.GoVersion) || goversion.Compare(bi.GoVersion, "go1.26.12") < 0 {
 		return false
 	}
-	if goversion.Lang(bi.GoVersion) == "go1.27" && goversion.Compare(bi.GoVersion, "go1.27.4") < 0 {
+	if goversion.Lang(bi.GoVersion) == "go1.27" && goversion.Compare(bi.GoVersion, "go1.27.5") < 0 {
 		return false
 	}
 	required := map[string]string{
 		"golang.org/x/crypto": "v0.57.0",
-		"golang.org/x/net":    "v0.59.0",
+		"golang.org/x/net":    "v0.64.0",
 		"golang.org/x/sys":    "v0.48.0",
 	}
 	for _, dep := range bi.Deps {

@@ -6,8 +6,8 @@ apt-get install -y iproute2 iptables curl ca-certificates git make build-essenti
 work=$(mktemp -d /tmp/nfqws-awg.XXXXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 case "$(uname -m)" in
-  x86_64) arch=amd64; checksum=9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec ;;
-  aarch64|arm64) arch=arm64; checksum=6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e ;;
+  x86_64) arch=amd64; checksum=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f ;;
+  aarch64|arm64) arch=arm64; checksum=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428 ;;
   *) echo 'Unsupported VPS architecture for pinned Go toolchain'; exit 1 ;;
 esac
 runtime=/usr/local/lib/nfqws-awg/go@GO_VERSION@
