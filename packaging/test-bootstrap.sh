@@ -12,7 +12,7 @@ N2S_TEST_REAL_MV=$(command -v mv)
 export N2S_TEST_REAL_MV
 # A deliberately closed PATH prevents a removed fake apk or an unhealthy fake
 # wget from revealing a real package manager/downloader on the test host.
-for tool in awk cat chmod cp date dirname grep mkdir mktemp rm sed sh sha256sum sort tail tr wc; do
+for tool in awk basename cat chmod cp date dirname grep ln mkdir mktemp rm rmdir sed sh sha256sum sort tail tr wc; do
   real_tool=$(command -v "$tool") || { echo "missing test utility: $tool" >&2; exit 1; }
   ln -s "$real_tool" "$test_dir/bin/$tool"
 done

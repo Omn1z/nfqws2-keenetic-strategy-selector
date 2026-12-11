@@ -35,8 +35,8 @@ func TestNFQWS2InstallCommandSelectsOpenWrtNFTProviders(t *testing.T) {
 		t.Fatalf("wrong apk label: %q", label)
 	}
 	script, label = nfqws2InstallCommand("opkg", "nfqws2-keenetic", false)
-	if script != "'opkg' update && 'opkg' install 'nfqws2-keenetic'" || label != "opkg install/upgrade nfqws2-keenetic" {
-		t.Fatalf("opkg command changed: %q, %q", script, label)
+	if !strings.HasSuffix(script, "\nhttps_opkg 'opkg' update && https_opkg 'opkg' install 'nfqws2-keenetic'") || label != "opkg install/upgrade nfqws2-keenetic" {
+		t.Fatalf("opkg must select its HTTPS downloader: %q, %q", script, label)
 	}
 }
 

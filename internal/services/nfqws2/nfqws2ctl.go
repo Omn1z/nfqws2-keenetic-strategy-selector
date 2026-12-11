@@ -771,7 +771,7 @@ func (m *Manager) Update() (string, error) {
 func nfqws2InstallCommand(pm, pkg string, apk bool) (script, label string) {
 	manager := shell.Quote(pm)
 	if !apk {
-		return manager + " update && " + manager + " install " + shell.Quote(pkg), "opkg install/upgrade " + pkg
+		return opkgHTTPSHelpers + "\nhttps_opkg " + manager + " update && https_opkg " + manager + " install " + shell.Quote(pkg), "opkg install/upgrade " + pkg
 	}
 	// Keep this list aligned with packaging/install.sh so the panel's Install
 	// button and the unified installer work on the same fresh OpenWrt image.

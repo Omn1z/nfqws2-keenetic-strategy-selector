@@ -94,6 +94,7 @@ https_curl_ready() {
   printf '%s\n' "$https_curl_version" | grep -Eq '^Protocols:.* https([[:space:]]|$)'
 }
 
+# BEGIN opkg HTTPS downloader
 https_wget_ready() {
   [ -x "$1" ] || return 1
   https_wget_version=$("$1" --version 2>/dev/null) || return 1
@@ -111,6 +112,31 @@ https_wget_path() {
   https_wget_ready "$https_path_wget" || return 1
   printf '%s\n' "$https_path_wget"
 }
+
+https_opkg() (
+  https_opkg_bin=$1
+  shift
+  # Entware may put a BusyBox wget without HTTPS ahead of /opt/bin/wget.
+  # Override only this package-manager invocation, never system applet links.
+  # Native OpenWrt/uclient downloaders remain available if GNU wget is absent.
+  if ! https_opkg_wget=$(https_wget_path); then
+    "$https_opkg_bin" "$@"
+    exit $?
+  fi
+  https_opkg_dir=$(mktemp -d "${TMPDIR:-/tmp}/n2s-opkg-https.XXXXXX") || exit 1
+  trap 'rm -f "$https_opkg_dir/wget"; rmdir "$https_opkg_dir"' 0
+  trap 'exit 129' 1
+  trap 'exit 130' 2
+  trap 'exit 143' 15
+  # Resolve a relative PATH entry before making a link in another directory.
+  case "$https_opkg_wget" in
+    /*) ;;
+    *) https_opkg_wget=$(CDPATH= cd -- "$(dirname -- "$https_opkg_wget")" && pwd)/$(basename -- "$https_opkg_wget") || exit 1 ;;
+  esac
+  ln -s "$https_opkg_wget" "$https_opkg_dir/wget" || exit 1
+  PATH="$https_opkg_dir:$PATH" "$https_opkg_bin" "$@"
+)
+# END opkg HTTPS downloader
 
 https_timeout_ready() {
   for https_timeout in "${N2S_TIMEOUT:-timeout}" "${N2S_ENTWARE_TIMEOUT:-/opt/bin/timeout}"; do
@@ -135,7 +161,7 @@ https_ensure_timeout() {
   if [ "${PM:-}" = apk ] || { [ -z "${PM:-}" ] && command -v apk >/dev/null 2>&1; }; then
     apk --update-cache add coreutils-timeout || return 1
   elif command -v opkg >/dev/null 2>&1; then
-    opkg update && opkg install coreutils-timeout || return 1
+    https_opkg opkg update && https_opkg opkg install coreutils-timeout || return 1
   else
     say "a working timeout command is required for GNU wget" >&2
     return 1
@@ -166,11 +192,11 @@ https_prepare() {
   if [ "${PM:-}" = apk ] || { [ -z "${PM:-}" ] && command -v apk >/dev/null 2>&1; }; then
     apk --update-cache add ca-bundle ca-certificates $https_client_package || return 1
   else
-    opkg update || return 1
+    https_opkg opkg update || return 1
     if [ "${PLATFORM:-}" = openwrt ]; then
-      opkg install ca-bundle ca-certificates $https_client_package || return 1
+      https_opkg opkg install ca-bundle ca-certificates $https_client_package || return 1
     else
-      opkg install ca-certificates $https_client_package || return 1
+      https_opkg opkg install ca-certificates $https_client_package || return 1
     fi
   fi
   https_curl_ready || https_wget_path >/dev/null || { say "no working HTTPS-capable curl or GNU wget after dependency setup" >&2; return 1; }
@@ -269,14 +295,14 @@ install_dependencies() {
       iptables-mod-extra iptables-mod-filter ip6tables-nft ip6tables-extra ip6tables-mod-nat \
       || die "dependency installation failed; check feed availability and firmware/kernel versions"
   elif [ "$PLATFORM" = openwrt ]; then
-    opkg update || die "package feed refresh failed"
-    opkg install ip-full ipset kmod-ipt-ipset kmod-tun \
+    https_opkg opkg update || die "package feed refresh failed"
+    https_opkg opkg install ip-full ipset kmod-ipt-ipset kmod-tun \
       iptables iptables-mod-nfqueue iptables-mod-conntrack-extra iptables-mod-ipopt \
       iptables-mod-extra iptables-mod-filter ip6tables ip6tables-extra ip6tables-mod-nat \
       || die "dependency installation failed; check feed availability and firmware/kernel versions"
   else
-    opkg update || die "package feed refresh failed"
-    opkg install ipset || die "dependency installation failed"
+    https_opkg opkg update || die "package feed refresh failed"
+    https_opkg opkg install ipset || die "dependency installation failed"
   fi
 }
 
@@ -295,11 +321,11 @@ install_engine() {
     opkg-key add "$key" || die "cannot trust NFQWS2 repository key"
     rm -f "$key"
     printf '%s\n' "src/gz nfqws2-keenetic $ENGINE_REPO/openwrt" > /etc/opkg/nfqws2-keenetic.conf
-    opkg update && opkg install nfqws2-keenetic || die "NFQWS2 installation failed"
+    https_opkg opkg update && https_opkg opkg install nfqws2-keenetic || die "NFQWS2 installation failed"
   else
     mkdir -p /opt/etc/opkg
     printf '%s\n' "src/gz nfqws2-keenetic $ENGINE_REPO/all" > /opt/etc/opkg/nfqws2-keenetic.conf
-    opkg update && opkg install nfqws2-keenetic || die "NFQWS2 installation failed"
+    https_opkg opkg update && https_opkg opkg install nfqws2-keenetic || die "NFQWS2 installation failed"
   fi
   [ -x "$ENGINE_BIN" ] && [ -x "$ENGINE_INIT" ] || die "NFQWS2 package did not install its binary/service"
   ensure_bypass_init_hook
