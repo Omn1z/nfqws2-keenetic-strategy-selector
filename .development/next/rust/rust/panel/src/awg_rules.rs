@@ -63,18 +63,34 @@ fn status(s: &Shared) -> io::Result<Value> {
     crate::awg_profiles::profile_status(s)
 }
 async fn config(State(s): State<Shared>, bytes: Bytes) -> Result<Json<Value>, ApiError> {
-    payload(bytes, move |rc| {
-        rules::save_settings(&s.store, rc)?;
-        status(&s)
+    let st = s.clone();
+    let _ = payload(bytes, move |rc| {
+        rules::save_settings(&st.store, rc)?;
+        Ok::<(), io::Error>(())
     })
-    .await
+    .await?;
+    let warning = kernel::apply_saved(&s).await;
+    let st = s.clone();
+    let mut out = task(move || status(&st)).await?;
+    if let Some(message) = warning {
+        out.0["routing_state"]["error"] = json!(format!("Маршруты не применены: {message}"));
+    }
+    Ok(out)
 }
 async fn save(State(s): State<Shared>, bytes: Bytes) -> Result<Json<Value>, ApiError> {
-    payload(bytes, move |rc| {
-        rules::save(&s.store, rc)?;
-        status(&s)
+    let st = s.clone();
+    let _ = payload(bytes, move |rc| {
+        rules::save(&st.store, rc)?;
+        Ok::<(), io::Error>(())
     })
-    .await
+    .await?;
+    let warning = kernel::apply_saved(&s).await;
+    let st = s.clone();
+    let mut out = task(move || status(&st)).await?;
+    if let Some(message) = warning {
+        out.0["routing_state"]["error"] = json!(format!("Маршруты не применены: {message}"));
+    }
+    Ok(out)
 }
 async fn discovered(State(s): State<Shared>) -> Result<Response, ApiError> {
     stream(move || {
@@ -118,18 +134,51 @@ pub(crate) fn start_history_writer(s: &Shared) -> tokio::task::JoinHandle<()> {
     })
 }
 fn dependency(s: &Shared, kind: &str, name: &str) -> io::Result<Vec<String>> {
-    dependency_for(&s.config, kind, name)
+    dependency_for(&s.config, &s.store, kind, name)
 }
 pub(crate) fn stage_sources(
     cfg: &nfqws2_config::Config,
     store: &nfqws2_store::Store,
 ) -> io::Result<()> {
-    rules::sources::stage(store, |kind, name| dependency_for(cfg, kind, name))
+    rules::sources::stage(store, |kind, name| dependency_for(cfg, store, kind, name))
 }
-fn dependency_for(cfg: &nfqws2_config::Config, kind: &str, name: &str) -> io::Result<Vec<String>> {
+pub(crate) fn dependency_for(
+    cfg: &nfqws2_config::Config,
+    store: &nfqws2_store::Store,
+    kind: &str,
+    name: &str,
+) -> io::Result<Vec<String>> {
     if kind != "list" {
         return crate::geo::routing_entries(&cfg.data_dir, kind, name);
     }
+    // First, try to resolve as a panel list (by exact id, then case-insensitive name).
+    if let Ok(panel_lists) = crate::data::lists(store) {
+        let name_lower = name.trim().to_lowercase();
+        for list in panel_lists {
+            if list.id == name || list.name.trim().to_lowercase() == name_lower {
+                let mut entries = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                if let Some(domains) = list.domains {
+                    for d in domains {
+                        let d = d.trim();
+                        if !d.is_empty() && seen.insert(d.to_owned()) {
+                            entries.push(d.to_string());
+                        }
+                    }
+                }
+                if let Some(ips) = list.ips {
+                    for ip in ips {
+                        let ip = ip.trim();
+                        if !ip.is_empty() && seen.insert(ip.to_owned()) {
+                            entries.push(ip.to_string());
+                        }
+                    }
+                }
+                return Ok(entries);
+            }
+        }
+    }
+    // Fall back to file-based list lookup (existing behavior).
     if !nfqws2_store::valid_name(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -175,7 +224,12 @@ fn dependency_for(cfg: &nfqws2_config::Config, kind: &str, name: &str) -> io::Re
             .map(str::to_owned)
             .collect());
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, "список не найден"))
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!(
+            "список \"{name}\" не найден: нет списка панели с таким именем/id и нет файла {name}.list в каталоге списков NFQWS2"
+        ),
+    ))
 }
 async fn stream<T: serde::Serialize>(
     build: impl FnOnce() -> io::Result<T> + Send + 'static,

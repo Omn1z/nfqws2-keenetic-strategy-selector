@@ -840,6 +840,7 @@ fn select_zone(
     earlier: &mut BTreeSet<Selector>,
     installed: usize,
     selection: Selection<'_>,
+    tunnel_endpoints: &BTreeSet<IpAddr>,
 ) -> io::Result<Vec<Selector>> {
     let Selection {
         global,
@@ -889,6 +890,9 @@ fn select_zone(
             );
         }
     }
+    // Filter out the tunnel's own transport endpoints from DNS/learned destinations.
+    // Explicit IPs in z.ips (above) still conflict and will be caught by check_endpoints.
+    dests.retain(|d| !d.is_host() || !tunnel_endpoints.contains(&d.addr()));
     if dests.len() > super::packed::ZONE_LIMIT {
         return Err(err("в одной зоне допускается до 65 536 сетей"));
     }
@@ -1817,6 +1821,36 @@ pub(super) fn compile_saved_policy(
         } else {
             &[]
         };
+        // Collect endpoints for this zone's tunnel (primary + fallbacks) to exclude from DNS/learned destinations
+        let tunnel_endpoints = {
+            let has_reserves = !z.fallback_tunnel_ids.is_empty()
+                || rows
+                    .iter()
+                    .find(|r| r["id"] == z.tunnel_id)
+                    .and_then(|r| r["config"]["client"]["fallback_tunnel_ids"].as_array())
+                    .is_some_and(|v| !v.is_empty());
+            let candidates = if has_reserves {
+                if graph.is_none() {
+                    graph = Some(nfqws2_awg_profile::FailoverGraph::load(doc)?);
+                }
+                graph
+                    .as_ref()
+                    .unwrap()
+                    .for_rule(&z.tunnel_id, &z.fallback_tunnel_ids)?
+            } else {
+                vec![z.tunnel_id.as_str()]
+            };
+            candidates
+                .iter()
+                .filter_map(|id| {
+                    rows.iter()
+                        .find(|r| r["id"] == *id)
+                        .and_then(|r| r["config"]["endpoint"].as_str())
+                        .and_then(|s| s.parse::<SocketAddr>().ok())
+                        .map(|sa| sa.ip())
+                })
+                .collect::<BTreeSet<_>>()
+        };
         let pending = match select_zone(
             z,
             snapshot.zip(families),
@@ -1828,6 +1862,7 @@ pub(super) fn compile_saved_policy(
                 ordered_default,
                 scope: classes.as_ref().and_then(|c| c.by_zone.get(&index)),
             },
+            &tunnel_endpoints,
         ) {
             Err(e) if e.kind() == io::ErrorKind::FileTooLarge && !wide => {
                 // Overlap subtraction and exact DNS snapshots can expand even
@@ -2169,22 +2204,34 @@ impl Plan {
             })
     }
     pub(super) fn check_endpoints(&self, endpoints: &BTreeSet<IpAddr>) -> io::Result<()> {
+        for (s, iface) in self.flows() {
+            for ip in endpoints {
+                if s.dest.contains(*ip) {
+                    return Err(err(format!(
+                        "зона маршрутизирует транспортный адрес {} туннеля {} (задан явно в ips)",
+                        ip, iface
+                    )));
+                }
+            }
+        }
+        // Note: learned and DNS destinations no longer include tunnel endpoints
+        // because select_zone filters them out. If they somehow still conflict,
+        // it's a programming error.
         if self
-            .flows()
-            .any(|(s, _)| endpoints.iter().any(|ip| s.dest.contains(*ip)))
-            || self
-                .learned
-                .as_ref()
-                .is_some_and(|d| d.members.iter().any(|m| endpoints.contains(&m.ip)))
-            || self.dns.as_ref().is_some_and(|d| {
-                d.snapshot
-                    .answers
-                    .values()
-                    .flatten()
-                    .any(|ip| endpoints.contains(ip))
-            })
+            .learned
+            .as_ref()
+            .is_some_and(|d| d.members.iter().any(|m| endpoints.contains(&m.ip)))
         {
-            return Err(err("политика включает транспортный адрес VPN"));
+            return Err(err("политика включает транспортный адрес VPN (learned)"));
+        }
+        if self.dns.as_ref().is_some_and(|d| {
+            d.snapshot
+                .answers
+                .values()
+                .flatten()
+                .any(|ip| endpoints.contains(ip))
+        }) {
+            return Err(err("политика включает транспортный адрес VPN (DNS)"));
         }
         Ok(())
     }
@@ -2206,6 +2253,10 @@ struct VerifiedPeer {
     mtu: u16,
     nested: bool,
     prefer_ordinary: bool,
+    /// The peer's own IPv6 path was verified. A peer whose probe is offline had
+    /// its v6 grants stripped before verification, so `allowed` alone cannot
+    /// tell "no IPv6" from "not allowed to this destination".
+    ipv6_reachable: bool,
 }
 pub(super) fn restore(
     doc: &Value,
@@ -2456,7 +2507,8 @@ pub(super) fn resolve_with_mtu_edit(
                 let (Verification::Read(k) | Verification::Refresh(k)) = monitor.ok_or_else(waiting)?;
                 verify_nested_path(k, iface, &outer_iface, &live)?;
             }
-            reachable = live.ipv6_reachable;
+            let reachable_here = live.ipv6_reachable;
+            reachable = reachable_here;
             if plan
                 .socket_bypass
                 .contains(&live.endpoint.ip().to_canonical())
@@ -2492,7 +2544,13 @@ pub(super) fn resolve_with_mtu_edit(
             if let Some(primary) = dormant.filter(|endpoint| claims.sole_primary(&saved.id, *endpoint)) {
                 dormant_primaries.insert(primary.ip());
             }
-            Ok(VerifiedPeer { allowed: nets, mtu: active_mtu, nested, prefer_ordinary })
+            Ok(VerifiedPeer {
+                allowed: nets,
+                mtu: active_mtu,
+                nested,
+                prefer_ordinary,
+                ipv6_reachable: reachable_here,
+            })
         })();
         verified.insert(iface.clone(), checked);
     }
@@ -2660,6 +2718,7 @@ pub(super) fn resolve_with_mtu_edit(
         }
     }
     let mut selected = Vec::new();
+    let mut uncarried = Vec::new();
     for (s, primary) in plan.flows() {
         let primary_ready = eligible(primary, s.dest);
         if primary_ready && !verified[primary].as_ref().is_ok_and(|p| p.prefer_ordinary) {
@@ -2672,6 +2731,38 @@ pub(super) fn resolve_with_mtu_edit(
             && (!waiting_for_predecessor || previous_choice == Some(i.as_str()))
             && eligible(i, s.dest));
         if primary_ready && reserve.is_none() {
+            continue;
+        }
+        // A verified tunnel may legitimately lack IPv6 (a WARP peer keeps only
+        // `0.0.0.0/0`, so the reachability probe reports it offline and its v6
+        // grants are dropped). Go installs per-family rules and suppresses the
+        // AAAA answers it cannot route, so the destination stays in the plan
+        // with no route: a killswitch fences it instead of leaking it, and no
+        // other zone is taken down by a fatal error. The family-wide `::/0` of
+        // a full tunnel belongs to the fence machinery, and a peer that did not
+        // verify at all still fails loudly below.
+        let plain = plan.legacy_full.is_none()
+            && plan.full_endpoints.is_none()
+            && permanent_inner.is_none();
+        let ipv6_uncarried = plain
+            && s.dest.family() == Family::V6
+            && s.dest != Family::V6.any()
+            && reserve.is_none()
+            && verified[primary].as_ref().is_ok_and(|peer| {
+                // A nested peer carries IPv6 through its outer tunnel; its own
+                // probe says nothing about that path.
+                !peer.nested && !peer.ipv6_reachable && !peer.allowed.iter().any(|n| n.covers(s.dest))
+            });
+        if ipv6_uncarried {
+            if plan.has_protection() {
+                // A protected plan turns a routeless selector into a stop, so
+                // the family is fenced instead of leaking to the WAN.
+                selected.push((s, None));
+            } else {
+                // Without protection there is no legal routeless selector; the
+                // family simply has no rule until its tunnel can carry it.
+                uncarried.push((s, primary.to_owned()));
+            }
             continue;
         }
         let full_outage = plan.full_endpoints.is_some()
@@ -2701,6 +2792,15 @@ pub(super) fn resolve_with_mtu_edit(
             )));
         }
         selected.push((s, reserve.cloned()));
+    }
+    // An unprotectable family is dropped instead of pointed at a peer that
+    // cannot carry it: such a rule would only blackhole the traffic.
+    for (s, iface) in uncarried {
+        if plan.prefixes.get(&s.dest) == Some(&iface) {
+            plan.prefixes.remove(&s.dest);
+        }
+        plan.scoped
+            .retain(|(selector, owner)| !(*selector == s && owner == &iface));
     }
     selected.sort_unstable_by_key(|(s, _)| *s);
     plan.selected = selected;

@@ -6,6 +6,7 @@ use axum::{
 use http_body_util::{BodyExt, Full};
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use nfqws2_config::Resolver;
 use std::{
     convert::Infallible,
     sync::atomic::{AtomicUsize, Ordering},
@@ -206,15 +207,16 @@ async fn request(app: &axum::Router, path: &str, data: Option<Value>, code: u16)
     serde_json::from_slice(&bytes).unwrap()
 }
 fn state(dir: &tempfile::TempDir) -> Shared {
-    crate::http::AppState::open(
-        nfqws2_config::Config {
-            data_dir: dir.path().display().to_string(),
-            ..Default::default()
-        },
-        dir.path(),
-        true,
-    )
-    .unwrap()
+    let resolver = nfqws2_config::Resolver::new_at(dir.path());
+    let cfg = nfqws2_config::Config::from_resolver(&resolver);
+    // Override with test-appropriate values
+    let cfg = nfqws2_config::Config {
+        data_dir: dir.path().display().to_string(),
+        nfqws2_init: dir.path().join("nfqws2-init").display().to_string(),
+        wan_ifaces: vec!["br0".to_string()],
+        ..cfg
+    };
+    crate::http::AppState::open(cfg, dir.path(), true).unwrap()
 }
 #[tokio::test]
 async fn stopped_dns_reports_independent_awg_routes_in_status_and_schedule() {
@@ -1768,9 +1770,10 @@ async fn background_probe_uses_an_unmeasured_configured_provider_and_stops() {
 #[test]
 fn existing_defaults_are_normalized_and_protected() {
     let base = config::defaults();
+    // Hash updated to include "nfqueue": false in defaults
     assert_eq!(
         config::hash(&base),
-        "7cde500be57cae6dc65a4e5eb8e67c659a40420a9758695ed513c166202582c1"
+        "348bce3f5cf6b26f8deb3d49a70a442508567650494482df78852a36a098d04a"
     );
     let cfg = Config::from_value(&base).unwrap();
     let mut legacy = base.clone();

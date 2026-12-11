@@ -1,9 +1,13 @@
 //! The local DNS listener and panel controls share the same resolver and lifecycle.
+pub(crate) use nfqueue::{apply_rules, NfqConfig, remove_rules, reapply_rules};
+pub(crate) use nfqueue_lan::discover_lan;
 mod catalog;
 mod config;
 mod fast_dns;
 mod filtering;
 mod lan;
+mod nfqueue;
+mod nfqueue_lan;
 mod network;
 mod openwrt;
 mod redirect;
@@ -56,6 +60,7 @@ pub struct Service {
     store: Store,
     wan: Vec<String>,
     openwrt: Arc<nfqws2_openwrt_dns::Manager>,
+    panel_cfg: nfqws2_config::Config,
     state: AsyncMutex<StateData>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
     listener_failed: Arc<Notify>,
@@ -264,6 +269,7 @@ impl Service {
         router_root: &std::path::Path,
         wan: Vec<String>,
         awg: Arc<nfqws2_awg_profile::runtime::Runtime>,
+        panel_cfg: nfqws2_config::Config,
     ) -> Self {
         let (raw, config_error, config_warning) = match FILE.read_with_recovery(&store) {
             Ok((v, recovered)) => (v, String::new(), recovered.then_some(RECOVERED_WARNING)),
@@ -292,6 +298,7 @@ impl Service {
             store,
             wan,
             openwrt: Arc::new(nfqws2_openwrt_dns::Manager::new(data_dir)),
+            panel_cfg,
             state: AsyncMutex::new(StateData {
                 saved_catalog: None,
                 configured_endpoint,
@@ -318,12 +325,48 @@ impl Service {
         let _ = self.set_routing_redirect(&[]).await;
         if let Some(run) = state.active.take() {
             state.last_stats = run.engine().stats();
+            // Remove NFQUEUE rules before stopping
+            let _ = self.remove_nfqueue_rules(&run.engine().cfg).await;
             run.stop().await;
             self.diag
                 .lock()
                 .unwrap()
                 .event("info", "stop", "DNS остановлен");
         }
+    }
+    async fn remove_nfqueue_rules(&self, cfg: &Config) -> io::Result<()> {
+        if !cfg.nfqueue {
+            return Ok(());
+        }
+        let discovery = discover_lan().unwrap_or_default();
+        if !discovery.ok {
+            self.diag.lock().unwrap().event("warn", "nfqueue", "не удалось определить LAN-подсеть, защита порта DNS не удалена");
+            return Ok(());
+        }
+        let nfq_cfg = NfqConfig::from_configs(cfg, &self.panel_cfg)
+            .with_lan_discovery(&discovery);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let runner = nfqws2_router_command::System;
+        tokio::task::spawn_blocking(move || remove_rules(&runner, &nfq_cfg, deadline))
+            .await
+            .map_err(io::Error::other)?
+    }
+    async fn reapply_nfqueue_rules(&self, cfg: &Config) -> io::Result<()> {
+        if !cfg.nfqueue {
+            return Ok(());
+        }
+        let discovery = discover_lan().unwrap_or_default();
+        if !discovery.ok {
+            self.diag.lock().unwrap().event("warn", "nfqueue", "не удалось определить LAN-подсеть, защита порта DNS не переустановлена");
+            return Ok(());
+        }
+        let nfq_cfg = NfqConfig::from_configs(cfg, &self.panel_cfg)
+            .with_lan_discovery(&discovery);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let runner = nfqws2_router_command::System;
+        tokio::task::spawn_blocking(move || reapply_rules(&runner, &nfq_cfg, deadline))
+            .await
+            .map_err(io::Error::other)?
     }
     pub(crate) async fn port(&self) -> u16 {
         self.state.lock().await.raw["dns_port"]
@@ -720,12 +763,33 @@ impl Service {
             if state.active.is_none() {
                 state.last_stats = old.engine().stats();
             }
+            // Remove old NFQUEUE rules before stopping
+            let _ = self.remove_nfqueue_rules(&old.engine().cfg).await;
             old.stop().await;
         }
+        // Apply NFQUEUE rules for the new active engine
         if let Some(active) = &state.active {
+            let _ = self.apply_nfqueue_rules(&active.engine().cfg).await;
             catalog::start(&active.engine(), &self.catalog_dir, &self.store);
         }
         Ok(())
+    }
+    async fn apply_nfqueue_rules(&self, cfg: &Config) -> io::Result<()> {
+        if !cfg.nfqueue {
+            return Ok(());
+        }
+        let discovery = discover_lan().unwrap_or_default();
+        if !discovery.ok {
+            self.diag.lock().unwrap().event("warn", "nfqueue", "не удалось определить LAN-подсеть, защита порта DNS не установлена");
+            return Ok(());
+        }
+        let nfq_cfg = NfqConfig::from_configs(cfg, &self.panel_cfg)
+            .with_lan_discovery(&discovery);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let runner = nfqws2_router_command::System;
+        tokio::task::spawn_blocking(move || apply_rules(&runner, &nfq_cfg, deadline))
+            .await
+            .map_err(io::Error::other)?
     }
 }
 impl Drop for Service {
@@ -829,8 +893,19 @@ fn supervise(s: &Shared, period: Duration) {
                 return;
             };
             autostart_if_needed(&s, trigger).await;
+            // Maintain NFQUEUE rules on each tick (reapply if chains missing after netfilter reload)
+            maintain_nfqueue_rules(&s).await;
         }
     }));
+}
+
+async fn maintain_nfqueue_rules(s: &Shared) {
+    let state = s.dnsserver.state.lock().await;
+    if let Some(active) = state.active.as_ref().filter(|a| a.running()) {
+        let cfg = active.engine().cfg.clone();
+        drop(state);
+        let _ = s.dnsserver.reapply_nfqueue_rules(&cfg).await;
+    }
 }
 pub fn routes() -> Router<Shared> {
     Router::new()

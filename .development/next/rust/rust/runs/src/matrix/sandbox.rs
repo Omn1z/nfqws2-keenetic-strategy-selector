@@ -456,10 +456,40 @@ impl Drop for Sandbox {
 }
 
 fn ipt(runner: &dyn Runner, args: &[String], deadline: Instant) -> io::Result<String> {
+    // KeeneticOS ships iptables 1.4.21, where `-w N` is a bad argument (exit
+    // 2) and only bare `-w` is accepted. Retry rather than failing the slot.
+    let mut last = None;
+    for wait in [Some("2"), Some(""), None] {
+        match ipt_with(runner, wait, args, deadline) {
+            Ok(output) => return Ok(output),
+            Err(error) if nfqws2_router_command::rejected_arguments(&error) => {
+                last = Some(error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::other("iptables fallback exhausted")))
+}
+
+fn ipt_with(
+    runner: &dyn Runner,
+    wait: Option<&str>,
+    args: &[String],
+    deadline: Instant,
+) -> io::Result<String> {
     if Instant::now() >= deadline {
         return Err(io::ErrorKind::TimedOut.into());
     }
-    let mut refs = vec!["-w", "2"];
+    let mut refs = Vec::with_capacity(args.len() + 2);
+    match wait {
+        Some(value) => {
+            refs.push("-w");
+            if !value.is_empty() {
+                refs.push(value);
+            }
+        }
+        None => {}
+    }
     refs.extend(args.iter().map(String::as_str));
     runner.run(
         "iptables",

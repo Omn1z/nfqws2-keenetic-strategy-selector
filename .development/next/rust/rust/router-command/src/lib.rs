@@ -60,6 +60,16 @@ pub fn reported_failure(error: &io::Error) -> bool {
         .is_some_and(|exit| exit.status.code().is_some())
 }
 
+/// iptables exits 2 when it does not understand an argument. KeeneticOS ships
+/// iptables 1.4.21, which rejects `-w N` and accepts only bare `-w`, so callers
+/// retry the same command with a weaker wait flag instead of failing.
+pub fn rejected_arguments(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<CommandExit>())
+        .is_some_and(|exit| exit.status.code() == Some(2))
+}
+
 #[cfg(target_os = "linux")]
 fn has_keenetic_entware_shell(root: &std::path::Path) -> bool {
     root.join("bin/ndmc").is_file() && root.join("opt/bin/sh").is_file()

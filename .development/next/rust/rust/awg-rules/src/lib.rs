@@ -21,6 +21,6 @@ mod strict;
 mod tests;
 mod transfer;
 pub use model::{Routing, Zone};
-pub use policy::{copy, insert_top, save, save_settings};
+pub use policy::{copy, insert_top, owns_routing, routing_wanted, save, save_settings};
 pub use strict::decode;
 pub use transfer::{export, import, preview, Document, ImportRequest, Plan};

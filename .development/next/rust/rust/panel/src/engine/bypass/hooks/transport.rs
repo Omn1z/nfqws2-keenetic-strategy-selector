@@ -19,6 +19,8 @@ const PARENTS: [&str; 2] = ["nfqws_post", "nfqws_pre"];
 const INPUT_LIMIT: usize = 1 << 20;
 const TABLE_LIMIT: usize = 24 << 20;
 const TRANSPORT_LIMIT: usize = 4096;
+const CONFIRM_ATTEMPTS: u8 = 6;
+const CONFIRM_PAUSE: Duration = Duration::from_millis(250);
 
 const INSPECT: &str = r#"
 if ! command -v "$1" >/dev/null 2>&1; then printf '%s\n' n2s-inactive; exit 0; fi
@@ -176,6 +178,13 @@ impl Rule {
             }
             ["-j", "ACCEPT"] => None, // xtables omits a linear /0 destination or source.
             ["-s" | "-d", ip, "-j", "ACCEPT"] if subnet(ip, family).is_some() => None,
+            // Voice bypass rule written by the helper for both families.
+            ["-p", "udp", "-m", "udp", port_flag, port, "-j", "ACCEPT"]
+            | ["-p", "udp", port_flag, port, "-j", "ACCEPT"]
+                if matches!(*port_flag, "--dport" | "--sport") && ports(port) =>
+            {
+                None
+            }
             [side, ip, "-p", "udp", "-m", "udp", port_flag, port, "-j", "ACCEPT"]
             | [side, ip, "-p", "udp", port_flag, port, "-j", "ACCEPT"] => {
                 let direction = match (*side, *port_flag) {
@@ -206,6 +215,16 @@ impl Rule {
 
 fn ownership() -> io::Error {
     io::Error::other("Не подтверждены действующие правила NFQUEUE bypass")
+}
+
+fn ports(raw: &str) -> bool {
+    let valid = |part: &str| {
+        part.parse()
+            .ok()
+            .is_some_and(|port| (1..=u16::MAX).contains(&port))
+    };
+    raw.split_once(':')
+        .map_or_else(|| valid(raw), |(low, high)| valid(low) && valid(high))
 }
 
 fn subnet(raw: &str, family: Family) -> Option<(IpAddr, u8)> {
@@ -407,14 +426,38 @@ struct Change {
     next: Snapshot,
 }
 
+/// A concurrent helper or NDM reload can rebuild the chain between our
+/// mutation and this read. Re-read a bounded number of times before deciding
+/// the applied state is foreign.
+fn confirm(
+    runner: &impl Runner,
+    family: Family,
+    root: &Path,
+    deadline: Instant,
+    expected: &Snapshot,
+) -> io::Result<bool> {
+    for attempt in 0..CONFIRM_ATTEMPTS {
+        if Snapshot::inspect(runner, family, root, deadline)?.as_ref() == Some(expected) {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        if attempt + 1 < CONFIRM_ATTEMPTS {
+            std::thread::sleep(CONFIRM_PAUSE);
+        }
+    }
+    Ok(false)
+}
+
 impl Change {
     fn commit(&self, runner: &impl Runner, root: &Path, deadline: Instant) -> io::Result<()> {
-        if Snapshot::inspect(runner, self.family, root, deadline)?.as_ref() != Some(&self.prior) {
+        if !confirm(runner, self.family, root, deadline, &self.prior)? {
             return Err(ownership());
         }
         self.prior
             .apply(&self.next, runner, self.family, deadline)?;
-        if Snapshot::inspect(runner, self.family, root, deadline)?.as_ref() != Some(&self.next) {
+        if !confirm(runner, self.family, root, deadline, &self.next)? {
             return Err(ownership());
         }
         Ok(())
@@ -429,7 +472,7 @@ impl Change {
             .filter(|actual| actual == &self.next)
             .ok_or_else(ownership)?;
         current.apply(&self.prior, runner, self.family, deadline)?;
-        if Snapshot::inspect(runner, self.family, root, deadline)?.as_ref() != Some(&self.prior) {
+        if !confirm(runner, self.family, root, deadline, &self.prior)? {
             return Err(ownership());
         }
         Ok(())

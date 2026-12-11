@@ -141,21 +141,24 @@ pub(super) fn preflight(k: &Kernel<'_>, plan: &Plan) -> io::Result<()> {
     Ok(())
 }
 
+/// The PPE snapshot the removed Go controller wrote before touching the
+/// firmware. It is only usable by a live process of the same boot.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GoPreferences {
+    owner: String,
+    version: u8,
+    boot_id: String,
+    sysctls: BTreeMap<String, String>,
+    #[serde(default)]
+    native_ppe: BTreeMap<String, bool>,
+    #[serde(default, rename = "guards_owned")]
+    _guards_owned: bool,
+}
+
 /// Go may restore its original settings after the replacement is armed.
 /// This interval can rely on the kernel guard only if both snapshots are off.
 pub(super) fn check_parked_handoff(db: &Store, k: &Kernel<'_>, running_go: bool) -> io::Result<()> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct GoPreferences {
-        owner: String,
-        version: u8,
-        boot_id: String,
-        sysctls: BTreeMap<String, String>,
-        #[serde(default)]
-        native_ppe: BTreeMap<String, bool>,
-        #[serde(default, rename = "guards_owned")]
-        _guards_owned: bool,
-    }
     let unsafe_offload = || err("исходное ускорение Go может обойти защиту во время обновления");
     let unknown_restore = || err("не подтверждены исходные настройки ускорения работающей Go-панели");
     let firmware = read(k)?;
@@ -292,9 +295,19 @@ fn begin(
             return Ok(None);
         }
     }
-    match db.read_limited::<serde::de::IgnoredAny>(LANDMARK, 65536) {
-        Ok(_) => return Err(err("ускорение уже принадлежит работающему контроллеру Go")),
+    match db.read_limited::<GoPreferences>(LANDMARK, 65536) {
+        // A live Go controller of this boot still owns the settings.
+        Ok(old) if old.boot_id == boot => {
+            return Err(err("ускорение уже принадлежит работающему контроллеру Go"))
+        }
+        // The Go panel is never started on this router again, and a landmark
+        // bound to another boot can never be restored by anybody (Go rejects
+        // it itself). It is left in place — foreign data is not ours to
+        // delete — but it no longer blocks the only controller that exists.
+        Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        // An unrecognised ownership marker still blocks: we cannot prove that
+        // nobody owns the PPE settings it describes.
         Err(e) => return Err(e),
     }
     if !k.call("sh", &["-c", ORPHANS])?.is_empty() {

@@ -8,6 +8,7 @@ use std::{
 
 const BYPASS: &str = "nfqws2_bypass";
 const PARENTS: [&str; 2] = ["nfqws_pre", "nfqws_post"];
+const BUILTIN: [&str; 5] = ["PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING"];
 pub(super) fn grouped_output(rules: &str, ipv4: bool) -> io::Result<bool> {
     let mut entries = rules.lines().filter(|l| {
         l.split_ascii_whitespace()
@@ -199,9 +200,12 @@ pub(super) fn verify(
     Ok(())
 }
 pub(super) fn classified(s: &str) -> bool {
+    // Chain names are not classifiers. The panel's own nat helper
+    // "nfqws_nat" only MASQUERADEs and KeeneticOS ships foreign chains such as
+    // N2S_DNS_PRE/POST, so matching the bare "nfqws_" prefix made a clean nat
+    // table look like an unexempted queue.
     s.contains("NFQUEUE")
         || s.contains("NFQWS")
-        || s.contains("nfqws_")
         || s.contains("AWG2_")
         || s.split_ascii_whitespace()
             .any(|v| v == "queue" || v == "QUEUE")
@@ -262,8 +266,14 @@ pub(super) fn protects(rules: &str, ep: SocketAddr) -> bool {
         }
         if let Some(i) = parent {
             jumps[i].get_or_insert(rest == ["-j", BYPASS]);
-        } else if line.contains("NFQUEUE") || rest.contains(&"QUEUE") {
-            // A queue in a different chain may receive unprotected traffic.
+        } else if BUILTIN.contains(chain)
+            && (line.contains("NFQUEUE") || rest.contains(&"QUEUE"))
+        {
+            // A queue directly in a builtin chain may receive unprotected
+            // traffic. Queues inside foreign user chains are normal on stock
+            // firmware (_NDM_OUTPUT_DELAY, N2S_DNS_PRE/POST) and Go's
+            // RefreshTransportBypass never inspected them, so they must not
+            // veto an otherwise exact exemption.
             return false;
         }
         if *chain != BYPASS || outgoing && incoming {
@@ -399,6 +409,68 @@ mod tests {
     }
     const BODY:&str="-N nfqws_post\n-N nfqws_pre\n-N nfqws2_bypass\n-A nfqws_pre -j nfqws2_bypass\n-A nfqws_post -j nfqws2_bypass\n-A nfqws_post -p udp -j NFQUEUE --queue-num 200\n-A nfqws2_bypass -d 192.0.2.4/32 -p udp -m udp --dport 500 -j ACCEPT\n-A nfqws2_bypass -p udp -s 192.0.2.4 --sport 500 -j ACCEPT";
     #[test]
+    fn keenetic_live_mangle_table_does_not_veto_the_endpoint_exemption() {
+        // Captured from Keenetic Giga KN-1010 (iptables -t mangle -S).
+        // The only difference from BODY is foreign chains and ipset rules.
+        let live = include_str!("../../tests/data/mangle-keenetic.txt");
+        assert!(classified(live));
+        assert!(protects(live, "188.114.97.100:2408".parse().unwrap()));
+        // A queue added directly to a builtin chain must still veto.
+        assert!(!protects(
+            &format!("{live}\n-A OUTPUT -j NFQUEUE --queue-num 300"),
+            "188.114.97.100:2408".parse().unwrap()
+        ));
+    }
+
+    #[test]
+    fn keenetic_live_nat_table_is_not_mistaken_for_a_classifier() {
+        // Captured from Keenetic Giga KN-1010 (iptables -t nat -S).
+        // nat carries only the panel's own MASQUERADE chain nfqws_nat:
+        //   -A nfqws_nat -o eth3 -p udp -m mark --mark 0x40000000/0x40000000 -j MASQUERADE
+        // There is not a single queue target in the whole table, so the
+        // non-mangle branch must not veto. classified() used to match the bare
+        // substring "nfqws_", which made the helper's own chain look like an
+        // unexempted NFQUEUE classifier and blocked every tunnel deploy.
+        let nat = include_str!("../../tests/data/nat-keenetic.txt");
+        assert!(
+            !nat.lines().any(|l| l.contains("NFQUEUE") || l.split_ascii_whitespace().any(|w| w == "QUEUE")),
+            "fixture must contain no real queue target"
+        );
+        assert!(
+            !classified(nat),
+            "nfqws_nat is a MASQUERADE chain, not a classifier"
+        );
+        let mangle = include_str!("../../tests/data/mangle-keenetic.txt");
+        verify(
+            "188.114.97.100:2408".parse().unwrap(),
+            Ok("mangle\nnat".into()),
+            true,
+            |bin, args| match (bin, args) {
+                ("nft", ["list", "ruleset"]) => Ok(String::new()),
+                ("iptables", ["-t", "mangle", "-S"]) => Ok(mangle.into()),
+                ("iptables", ["-t", "nat", "-S"]) => Ok(nat.into()),
+                (bin, args) => panic!("unrecognized probe: {bin} {args:?}"),
+            },
+        )
+        .unwrap();
+        // A real queue in nat must still veto.
+        verify(
+            "188.114.97.100:2408".parse().unwrap(),
+            Ok("mangle\nnat".into()),
+            true,
+            |bin, args| match (bin, args) {
+                ("nft", ["list", "ruleset"]) => Ok(String::new()),
+                ("iptables", ["-t", "mangle", "-S"]) => Ok(mangle.into()),
+                ("iptables", ["-t", "nat", "-S"]) => {
+                    Ok(format!("{nat}\n-A POSTROUTING -p udp -j NFQUEUE --queue-num 300"))
+                }
+                (bin, args) => panic!("unrecognized probe: {bin} {args:?}"),
+            },
+        )
+        .unwrap_err();
+    }
+
+    #[test]
     fn requires_exact_bidirectional_transport_and_both_first_jumps() {
         assert!(classified(BODY));
         assert!(!classified("-P FORWARD DROP\n-A INPUT -i lo -j ACCEPT"));
@@ -409,6 +481,16 @@ mod tests {
                 .replace("192.0.2.4", "2001:db8::ab")
                 .replace("/32", "/128"),
             "[2001:db8::ab]:500".parse().unwrap()
+        ));
+        // KeeneticOS ships foreign NFQUEUE chains in mangle
+        // (_NDM_OUTPUT_DELAY, N2S_DNS_PRE/POST). Go's
+        // RefreshTransportBypass never inspected them, so they must not veto
+        // an otherwise exact transport exemption.
+        assert!(protects(
+            &format!(
+                "{BODY}\n-A _NDM_OUTPUT_DELAY -m mark --mark 0x0 -m ndmmark --ndmmark 0x0/0x80 -j NFQUEUE --queue-num 64576\n-A N2S_DNS_PRE -p tcp -m connbytes --connbytes 1:32 -j NFQUEUE --queue-num 300 --queue-bypass\n-A N2S_DNS_POST -p tcp -m connbytes --connbytes-dir reply -j NFQUEUE --queue-num 300 --queue-bypass"
+            ),
+            ep
         ));
         for altered in [
             BODY.replace("--sport 500", "--sport 501"),
@@ -421,7 +503,7 @@ mod tests {
             ),
             BODY.replace("-d 192.0.2.4", "! -d 192.0.2.4"),
             BODY.replace("-j ACCEPT\n", "-j RETURN\n"),
-            format!("{BODY}\n-A OUTPUT -j NFQUEUE"),
+              format!("{BODY}\n-A OUTPUT -j NFQUEUE"),
             format!("{BODY}\n-N AWG2_MARK"),
             BODY.replace(
                 "-A nfqws2_bypass -p udp",

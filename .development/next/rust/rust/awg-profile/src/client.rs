@@ -460,7 +460,10 @@ fn standalone(doc: &Value, cfg: &Value) -> io::Result<()> {
         ));
     }
     let c = &cfg["client"];
-    if view::warp(cfg) && !(cfg["warp_standard"] == true && cfg["protocol"] == "wireguard") {
+    // WARP is legitimate both as plain WireGuard (warp_standard) and as
+    // AmneziaWG obfuscation (protocol "awg" with I1..I5/H1..H4), which is
+    // exactly what Go's warp defaults (warpDefaultI1/I2) register and deploy.
+    if view::warp(cfg) && !(cfg["warp_standard"] == true || cfg["protocol"] == "awg") {
         return Err(invalid(
             "этому профилю требуется управление резервными или вложенными туннелями",
         ));
@@ -2060,6 +2063,30 @@ mod tests {
         let run = |doc: &Value| standalone(doc, &doc["servers"][0]["config"]);
         assert!(run(&doc).is_ok());
         assert!(!routes_use(&doc, "target"));
+        // Cloudflare WARP saved by Go as obfuscated AWG (install=imported,
+        // protocol=awg, I1..I5/H1..H4). Go deploys it; Rust must not refuse.
+        let warp = json!({"install":"imported","protocol":"awg",
+            "protocol_version":"1.5","traffic_obfuscation":true,
+            "public_key":"bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+            "endpoint":"162.159.195.5:2408",
+            "obf":{"jc":5,"jmin":10,"jmax":50,"s1":10,"s2":20,"h1":111,"h2":222,
+                   "h3":333,"h4":444,"i1":"<b 0x494e>","i2":"<b 0x5349>"},
+            "client":{"enabled":true,"standby":false,"double_tunnel_mode":"last_resort"},
+            "routing":{"mode":"zones","active":false,"zones":[]}});
+        let warp_doc = json!({"servers":[{"id":"cf","config":warp}]});
+        assert!(view::warp(&warp_doc["servers"][0]["config"]));
+        assert!(standalone(&warp_doc, &warp_doc["servers"][0]["config"]).is_ok());
+        // Plain WireGuard WARP keeps working through warp_standard.
+        let mut plain = warp_doc.clone();
+        plain["servers"][0]["config"]["protocol"] = json!("wireguard");
+        plain["servers"][0]["config"]["warp_standard"] = json!(true);
+        assert!(standalone(&plain, &plain["servers"][0]["config"]).is_ok());
+        // Plain WireGuard WARP without warp_standard still needs the fallback
+        // engine, so the refusal must remain.
+        let mut bare = warp_doc.clone();
+        bare["servers"][0]["config"]["protocol"] = json!("wireguard");
+        bare["servers"][0]["config"]["obf"] = json!({});
+        assert!(standalone(&bare, &bare["servers"][0]["config"]).is_err());
         let mut suspended = doc.clone();
         suspended["rust_static_routing"]["targets"] = json!([]);
         assert!(run(&suspended).is_ok());

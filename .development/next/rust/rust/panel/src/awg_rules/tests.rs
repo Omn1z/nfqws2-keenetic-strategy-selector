@@ -1,9 +1,13 @@
-use super::*;
+use crate::awg_rules::dependency_for;
+use crate::awg_rules::kernel;
+use crate::data::List;
 use axum::{
     body::{to_bytes, Body},
     http::Request,
     Router,
 };
+use serde_json::{json, Value};
+use std::fs::File;
 use std::io::Write;
 use tower::ServiceExt;
 #[tokio::test]
@@ -225,4 +229,137 @@ async fn deleted_optional_list_preserves_other_entries_in_discovery_history() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["domain"], "office.example");
     assert_eq!(entries[0]["confirmed"], false);
+}
+
+#[tokio::test]
+async fn panel_list_resolves_by_name_and_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lists")).unwrap();
+    let config = nfqws2_config::Config {
+        data_dir: root.join("db").display().to_string(),
+        nfqws2_conf: root.join("nfqws2.conf").display().to_string(),
+        ..Default::default()
+    };
+    let state = crate::http::AppState::open(config.clone(), root, true).unwrap();
+    // Create a panel list named "GeoBlock"
+    let list = crate::data::save_list(
+        &state.store,
+        crate::data::List {
+            name: "GeoBlock".into(),
+            domains: Some(vec!["example.test".into(), "other.test".into()]),
+            ips: Some(vec!["192.0.2.10".into()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let list_id = list.id.clone();
+    // Resolve by name (case-insensitive)
+    let entries = dependency_for(&config, &state.store, "list", "geoblock").unwrap();
+    assert_eq!(entries, vec!["example.test", "other.test", "192.0.2.10"]);
+    // Resolve by exact id
+    let entries = dependency_for(&config, &state.store, "list", &list_id).unwrap();
+    assert_eq!(entries, vec!["example.test", "other.test", "192.0.2.10"]);
+}
+
+#[tokio::test]
+async fn panel_list_name_match_is_case_insensitive_and_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lists")).unwrap();
+    let config = nfqws2_config::Config {
+        data_dir: root.join("db").display().to_string(),
+        nfqws2_conf: root.join("nfqws2.conf").display().to_string(),
+        ..Default::default()
+    };
+    let state = crate::http::AppState::open(config.clone(), root, true).unwrap();
+    crate::data::save_list(
+        &state.store,
+        crate::data::List {
+            name: "  MyList  ".into(),
+            domains: Some(vec!["a.test".into()]),
+            ips: None,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Case-insensitive + trimmed
+    let entries = dependency_for(&config, &state.store, "list", "mylist").unwrap();
+    assert_eq!(entries, vec!["a.test"]);
+    let entries = dependency_for(&config, &state.store, "list", "MYLIST").unwrap();
+    assert_eq!(entries, vec!["a.test"]);
+    let entries = dependency_for(&config, &state.store, "list", "  MyList  ").unwrap();
+    assert_eq!(entries, vec!["a.test"]);
+}
+
+#[tokio::test]
+async fn file_list_still_works_when_no_panel_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lists")).unwrap();
+    // Create a .list file (not a panel list)
+    std::fs::write(root.join("lists/auto.list"), "file.example\n192.0.2.5\n").unwrap();
+    let config = nfqws2_config::Config {
+        data_dir: root.join("db").display().to_string(),
+        nfqws2_conf: root.join("nfqws2.conf").display().to_string(),
+        ..Default::default()
+    };
+    let state = crate::http::AppState::open(config.clone(), root, true).unwrap();
+    let entries = dependency_for(&config, &state.store, "list", "auto").unwrap();
+    assert_eq!(entries, vec!["file.example", "192.0.2.5"]);
+}
+
+#[tokio::test]
+async fn missing_list_errors_mentions_both_places() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lists")).unwrap();
+    let config = nfqws2_config::Config {
+        data_dir: root.join("db").display().to_string(),
+        nfqws2_conf: root.join("nfqws2.conf").display().to_string(),
+        ..Default::default()
+    };
+    let state = crate::http::AppState::open(config.clone(), root, true).unwrap();
+    let err = dependency_for(&config, &state.store, "list", "nonexistent").unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("не найден"));
+    assert!(msg.contains("списка панели"));
+    assert!(msg.contains("файла nonexistent.list"));
+}
+
+#[tokio::test]
+async fn explicit_list_file_skips_panel_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("lists")).unwrap();
+    // Create both a panel list and a .list file with different content
+    let config = nfqws2_config::Config {
+        data_dir: root.join("db").display().to_string(),
+        nfqws2_conf: root.join("nfqws2.conf").display().to_string(),
+        ..Default::default()
+    };
+    let state = crate::http::AppState::open(config.clone(), root, true).unwrap();
+    crate::data::save_list(
+        &state.store,
+        crate::data::List {
+            name: "foo".into(),
+            domains: Some(vec!["panel.example".into()]),
+            ips: None,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    std::fs::write(root.join("lists/foo.list"), "file.example\n").unwrap();
+    // Explicit .list extension should read the file, not the panel list
+    let entries = dependency_for(&config, &state.store, "list", "foo.list").unwrap();
+    assert_eq!(entries, vec!["file.example"]);
+    // Same for .gz
+    let mut gz = flate2::write::GzEncoder::new(
+        File::create(root.join("lists/foo.list.gz")).unwrap(),
+        flate2::Compression::fast(),
+    );
+    gz.write_all(b"gz.example\n").unwrap();
+    gz.finish().unwrap();
+    let entries = dependency_for(&config, &state.store, "list", "foo.list.gz").unwrap();
+    assert_eq!(entries, vec!["gz.example"]);
 }

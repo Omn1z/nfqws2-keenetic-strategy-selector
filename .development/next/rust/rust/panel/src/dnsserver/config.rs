@@ -261,6 +261,9 @@ pub struct Config {
     pub cache_ttl_seconds: u32,
     pub rules: Vec<Rule>,
     pub disabled_methods: Vec<Method>,
+    /// Enable NFQUEUE rules for DNS port protection and TCP desync (requires iptables, default false)
+    #[serde(default)]
+    pub nfqueue: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }

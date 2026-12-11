@@ -177,6 +177,17 @@ pub fn save(db: &Store, r: Routing) -> io::Result<()> {
         write(doc, r, &refs)
     })
 }
+/// The saved policy has at least one enabled rule that needs the kernel.
+pub fn routing_wanted(db: &Store) -> io::Result<bool> {
+    let doc = nfqws2_awg_profile::read(db)?;
+    let routing = current(&doc)?;
+    Ok(routing.mode != "off" && routing.zones.iter().any(|z| z.enabled))
+}
+/// A receipt proves the kernel objects belong to this panel. Go calls the same
+/// fact a committed routing policy and re-applies it on start.
+pub fn owns_routing(db: &Store) -> io::Result<bool> {
+    Ok(nfqws2_awg_profile::read(db)?["rust_static_routing"].is_object())
+}
 pub fn save_settings(db: &Store, mut r: Routing) -> io::Result<()> {
     r.validate(true)?;
     edit_document(db, |doc| {

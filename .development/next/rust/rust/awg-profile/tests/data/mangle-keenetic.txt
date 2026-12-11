@@ -1,0 +1,156 @@
+-P PREROUTING ACCEPT
+-P INPUT ACCEPT
+-P FORWARD ACCEPT
+-P OUTPUT ACCEPT
+-P POSTROUTING ACCEPT
+-N N2S_DNS_POST
+-N N2S_DNS_PRE
+-N _NDM_BACKUP_DNAT
+-N _NDM_BACKUP_FORWARD
+-N _NDM_DNSRT_PREROUTING_MANGLE
+-N _NDM_DNS_FORWARD
+-N _NDM_DNS_FORWARD_BLOCK
+-N _NDM_FORWARD_DNS_BLOCK_ACT
+-N _NDM_FORWARD_DNS_BLOCK_DOH
+-N _NDM_HOTSPOT_PREROUTING_MANGL
+-N _NDM_HTTP_INPUT_TLS_
+-N _NDM_HTTP_INPUT_TLS_PASS_
+-N _NDM_IKE1SRVVPN_MARK
+-N _NDM_IKE2SRVVPN_MARK
+-N _NDM_IPSEC_FORWARD_MANGLE
+-N _NDM_IPSEC_OUTPUT_MANGLE
+-N _NDM_IPSEC_POSTR_MANGLE
+-N _NDM_IPSEC_POSTR_MANGLE_BPS
+-N _NDM_IPSEC_PREROUTING
+-N _NDM_L2TPIPSECSRVVPN_MARK
+-N _NDM_OCSRVVPN_MARK
+-N _NDM_OUTPUT_DELAY
+-N _NDM_POSTROUTING_TTL
+-N _NDM_PREROUTING_MC
+-N _NDM_PREROUTING_TTL
+-N _NDM_SSTPSRVVPN_MARK
+-N _NDM_VPN_PREROUTING
+-N _NDM_WGOBFS_IN
+-N _NDM_WGOBFS_OUT
+-N _NDM_WGSRVVPN_MARK
+-N nfqws2_bypass
+-N nfqws_post
+-N nfqws_pre
+-A PREROUTING -m connmark --mark 0x8000d500/0x8000ffff -j N2S_DNS_PRE
+-A PREROUTING -d 224.0.0.0/4 -j _NDM_PREROUTING_MC
+-A PREROUTING -j _NDM_IPSEC_PREROUTING
+-A PREROUTING -j _NDM_VPN_PREROUTING
+-A PREROUTING -j _NDM_PREROUTING_TTL
+-A PREROUTING -j _NDM_HOTSPOT_PREROUTING_MANGL
+-A PREROUTING -j _NDM_DNSRT_PREROUTING_MANGLE
+-A INPUT -j nfqws_pre
+-A INPUT -p udp -j _NDM_WGOBFS_IN
+-A INPUT -m state --state RELATED,ESTABLISHED -m connndmmark --mark 0x20/0x0 -j ACCEPT
+-A INPUT -p tcp -m tcp --dport 443 -j _NDM_HTTP_INPUT_TLS_
+-A FORWARD -j NDMMARK --set-xndmmark 0x4/0x0
+-A FORWARD -j _NDM_BACKUP_FORWARD
+-A FORWARD -m connskip --connskip 10 -j _NDM_DNS_FORWARD
+-A FORWARD -j _NDM_IPSEC_FORWARD_MANGLE
+-A FORWARD -i nwg0 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg0 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg1 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg1 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg2 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg2 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg3 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg3 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg4 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg4 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg5 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg5 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg6 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg6 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg7 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg7 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg8 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg8 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -i nwg9 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -o nwg9 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+-A FORWARD -j nfqws_pre
+-A OUTPUT -p udp -j _NDM_WGOBFS_OUT
+-A OUTPUT -j _NDM_OUTPUT_DELAY
+-A OUTPUT -j _NDM_IPSEC_OUTPUT_MANGLE
+-A POSTROUTING -m mark --mark 0x8000d500/0x8000ffff -j N2S_DNS_POST
+-A POSTROUTING -j _NDM_IPSEC_POSTR_MANGLE
+-A POSTROUTING -j _NDM_POSTROUTING_TTL
+-A POSTROUTING -j nfqws_post
+-A N2S_DNS_POST -m mark --mark 0x40000000/0x40000000 -j ACCEPT
+-A N2S_DNS_POST -j CONNMARK --set-xmark 0x8000d500/0x8000ffff
+-A N2S_DNS_POST -p tcp -m connbytes --connbytes 1:32 --connbytes-mode packets --connbytes-dir original -j NFQUEUE --queue-num 300 --queue-bypass
+-A N2S_DNS_POST -j ACCEPT
+-A N2S_DNS_PRE -m mark --mark 0x40000000/0x40000000 -j ACCEPT
+-A N2S_DNS_PRE -p tcp -m connbytes --connbytes 1:32 --connbytes-mode packets --connbytes-dir reply -j NFQUEUE --queue-num 300 --queue-bypass
+-A N2S_DNS_PRE -j ACCEPT
+-A _NDM_BACKUP_DNAT -m conntrack --ctstate DNAT -j CONNNDMMARK --set-xmark 0x80/0x0
+-A _NDM_BACKUP_DNAT -m conntrack --ctstate DNAT -j NDMMARK --set-xndmmark 0x80/0x0
+-A _NDM_BACKUP_FORWARD -m connndmmark --mark 0x80/0x0 -j CONNNDMMARK --set-xmark 0x80/0x0
+-A _NDM_BACKUP_FORWARD -m connndmmark --mark 0x80/0x0 -j RETURN
+-A _NDM_BACKUP_FORWARD -i eth3 -j _NDM_BACKUP_DNAT
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source CE:DE:6F:DE:EB:6F -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 8E:35:6B:92:20:5D -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 22:57:85:E8:1D:F0 -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 6A:A3:3A:25:B7:A5 -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 50:E0:85:F5:35:F7 -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source B8:9A:2A:83:EA:8C -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 9C:84:B6:5A:44:F6 -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 50:FF:20:74:6C:FA -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source B0:4A:39:2C:E6:7A -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 56:EF:20:74:6C:FB -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 10:08:C1:11:EB:E6 -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -s 192.168.1.140/32 -i br0 -m mac --mac-source 56:EF:20:74:6C:FB -j RETURN
+-A _NDM_HOTSPOT_PREROUTING_MANGL -m mac --mac-source 90:2B:34:5D:17:03 -j RETURN
+-A _NDM_HTTP_INPUT_TLS_ -p tcp -m tcp --dport 443 --tcp-flags SYN SYN -j CONNNDMMARK --set-xmark 0x20/0x0
+-A _NDM_HTTP_INPUT_TLS_ -p tcp -m tcp --dport 443 --tcp-flags SYN SYN -j RETURN
+-A _NDM_HTTP_INPUT_TLS_ -p tcp -m tcp --dport 443 --tcp-flags ACK ACK -j CONNNDMMARK --set-xmark 0x20/0x0
+-A _NDM_HTTP_INPUT_TLS_ -p tcp -m tcp --dport 443 --tcp-flags ACK ACK -m connskip --connskip 2 -j RETURN
+-A _NDM_HTTP_INPUT_TLS_ -j _NDM_HTTP_INPUT_TLS_PASS_
+-A _NDM_HTTP_INPUT_TLS_PASS_ -p tcp -m tls  --tls-sni "*23ea9a27ef38e33bda9317b1.keenetic.io" -j CONNNDMMARK --set-xmark 0x0/0x0
+-A _NDM_HTTP_INPUT_TLS_PASS_ -p tcp -m tls  --tls-sni "*23ea9a27ef38e33bda9317b1.keenetic.io" -j RETURN
+-A _NDM_HTTP_INPUT_TLS_PASS_ -p tcp -m tls  --tls-sni "*23ea9a27ef38e33bda9317b1.netcraze.io" -j CONNNDMMARK --set-xmark 0x0/0x0
+-A _NDM_HTTP_INPUT_TLS_PASS_ -p tcp -m tls  --tls-sni "*23ea9a27ef38e33bda9317b1.netcraze.io" -j RETURN
+-A _NDM_HTTP_INPUT_TLS_PASS_ -p tcp -m tls  --tls-sni "*mytab0r.keenetic.pro" -j CONNNDMMARK --set-xmark 0x0/0x0
+-A _NDM_HTTP_INPUT_TLS_PASS_ -p tcp -m tls  --tls-sni "*mytab0r.keenetic.pro" -j RETURN
+-A _NDM_HTTP_INPUT_TLS_PASS_ -j DROP
+-A _NDM_IKE1SRVVPN_MARK -i xfrms1 -j NDMMARK --set-xndmmark 0x0/0x10
+-A _NDM_IKE1SRVVPN_MARK -i xfrms1 -j CONNNDMMARK --set-xmark 0x0/0x2
+-A _NDM_IKE2SRVVPN_MARK -i xfrms2 -j NDMMARK --set-xndmmark 0x0/0x20
+-A _NDM_IKE2SRVVPN_MARK -i xfrms2 -j CONNNDMMARK --set-xmark 0x0/0x2
+-A _NDM_IPSEC_PREROUTING -m policy --dir in --pol ipsec -j NDMMARK --set-xndmmark 0x0/0x0
+-A _NDM_L2TPIPSECSRVVPN_MARK -i l2tp+ -j NDMMARK --set-xndmmark 0x10/0x0
+-A _NDM_L2TPIPSECSRVVPN_MARK -i l2tp+ -j CONNNDMMARK --set-xmark 0x0/0x2
+-A _NDM_OCSRVVPN_MARK -i oc+ -j NDMMARK --set-xndmmark 0x0/0x4
+-A _NDM_OCSRVVPN_MARK -i oc+ -j CONNNDMMARK --set-xmark 0x0/0x2
+-A _NDM_OUTPUT_DELAY ! -s 127.0.0.1/32 ! -d 127.0.0.1/32 -m mark --mark 0x0 -m ndmmark --ndmmark 0x0/0x80 -j NFQUEUE --queue-num 64576
+-A _NDM_PREROUTING_MC -p udp -j TTL --ttl-inc 1
+-A _NDM_SSTPSRVVPN_MARK -i sstp+ -j NDMMARK --set-xndmmark 0x20/0x0
+-A _NDM_SSTPSRVVPN_MARK -i sstp+ -j CONNNDMMARK --set-xmark 0x0/0x2
+-A _NDM_VPN_PREROUTING -j _NDM_L2TPIPSECSRVVPN_MARK
+-A _NDM_WGSRVVPN_MARK -i nwg1 -j NDMMARK --set-xndmmark 0x0/0x40
+-A _NDM_WGSRVVPN_MARK -i nwg1 -j CONNNDMMARK --set-xmark 0x0/0x2
+-A nfqws2_bypass -d 162.159.195.5/32 -p udp -m udp --dport 2408 -j ACCEPT
+-A nfqws2_bypass -s 162.159.195.5/32 -p udp -m udp --sport 2408 -j ACCEPT
+-A nfqws2_bypass -d 162.159.195.80/32 -p udp -m udp --dport 4500 -j ACCEPT
+-A nfqws2_bypass -s 162.159.195.80/32 -p udp -m udp --sport 4500 -j ACCEPT
+-A nfqws2_bypass -d 217.60.27.243/32 -p udp -m udp --dport 443 -j ACCEPT
+-A nfqws2_bypass -s 217.60.27.243/32 -p udp -m udp --sport 443 -j ACCEPT
+-A nfqws2_bypass -d 188.114.97.100/32 -p udp -m udp --dport 2408 -j ACCEPT
+-A nfqws2_bypass -s 188.114.97.100/32 -p udp -m udp --sport 2408 -j ACCEPT
+-A nfqws2_bypass -m set --match-set n2s_nfqb4 dst -j ACCEPT
+-A nfqws2_bypass -m set --match-set n2s_nfqb4 src -j ACCEPT
+-A nfqws_post -j nfqws2_bypass
+-A nfqws_post -o eth3 -p udp -m mark ! --mark 0x40000000/0x40000000 -m multiport --dports 443,590:600,1400,3478:3481,5349,19294:19344,49152:65535 -m connbytes --connbytes 1:15 --connbytes-mode packets --connbytes-dir original -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_post -o eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --dports 80,443,1984,2053,2083,2087,2096,5222,8443 -m connbytes --connbytes 1:64 --connbytes-mode packets --connbytes-dir original -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_post -o eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --dports 80,443,1984,2053,2083,2087,2096,5222,8443 -m tcp --tcp-flags FIN FIN -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_post -o eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --dports 80,443,1984,2053,2083,2087,2096,5222,8443 -m tcp --tcp-flags RST RST -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_pre -j nfqws2_bypass
+-A nfqws_pre -i eth3 -m mark --mark 0x40000000/0x40000000 -j RETURN
+-A nfqws_pre -i eth3 -p udp -m mark ! --mark 0x40000000/0x40000000 -m multiport --sports 443,590:600,1400,3478:3481,5349,19294:19344,49152:65535 -m connbytes --connbytes 1:15 --connbytes-mode packets --connbytes-dir reply -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_pre -i eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --sports 80,443,1984,2053,2083,2087,2096,5222,8443 -m connbytes --connbytes 1:15 --connbytes-mode packets --connbytes-dir reply -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_pre -i eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --sports 80,443,1984,2053,2083,2087,2096,5222,8443 -m tcp --tcp-flags SYN,ACK SYN,ACK -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_pre -i eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --sports 80,443,1984,2053,2083,2087,2096,5222,8443 -m tcp --tcp-flags FIN FIN -j NFQUEUE --queue-num 300 --queue-bypass
+-A nfqws_pre -i eth3 -p tcp -m mark ! --mark 0x40000000/0x40000000 -m multiport --sports 80,443,1984,2053,2083,2087,2096,5222,8443 -m tcp --tcp-flags RST RST -j NFQUEUE --queue-num 300 --queue-bypass

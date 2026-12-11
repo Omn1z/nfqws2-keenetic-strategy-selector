@@ -268,7 +268,9 @@ pub(crate) fn reference(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_.:-".contains(&c))
+            // `!` is part of real v2ray category names: category-ai-!cn,
+            // geolocation-!cn, category-ai-chat-!cn.
+            .all(|c| c.is_ascii_alphanumeric() || b"_.:-!".contains(&c))
 }
 pub(crate) fn ipish(raw: &str) -> bool {
     if let Some((host, bits)) = raw.split_once('/') {
@@ -301,8 +303,11 @@ pub(crate) fn domain(s: &str, deps: bool) -> io::Result<()> {
     if s.is_empty() || s.trim() != s || !text(s, 4096) {
         return Err(err("неверная запись домена"));
     }
-    if let Some((_, id)) = dependency(s) {
-        return if deps && reference(id) {
+    if let Some((kind, id)) = dependency(s) {
+        if !reference(id) {
+            return Err(err(format!("неверное имя в ссылке {kind}: {id}")));
+        }
+        return if deps {
             Ok(())
         } else {
             Err(err("ссылка на локальную базу требует снимка"))
@@ -341,6 +346,15 @@ pub(crate) fn domain(s: &str, deps: bool) -> io::Result<()> {
                 .all(|c| c.is_ascii_alphanumeric() || b".-_*#".contains(&c)))
     {
         Ok(())
+    } else if value
+        .split_once(':')
+        .is_some_and(|(kind, _)| !kind.is_empty())
+    {
+        // "geosite.dat:category-ai-!cn" used to fall through to the mask check
+        // and report only "неверный домен или маска".
+        Err(err(
+            "неизвестный префикс ссылки; используйте geosite:, geoip: или list:",
+        ))
     } else {
         Err(err("неверный домен или маска"))
     }

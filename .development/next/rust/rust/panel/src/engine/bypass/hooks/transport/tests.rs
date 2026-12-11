@@ -76,6 +76,8 @@ struct Kernel {
     read_count: usize,
     restore: Vec<String>,
     fail_after_ipv6_commit: bool,
+    foreign_reads: u8,
+    poison_after: usize,
 }
 
 impl Firewall {
@@ -88,6 +90,8 @@ impl Firewall {
             read_count: 0,
             restore: Vec::new(),
             fail_after_ipv6_commit: false,
+            foreign_reads: 0,
+            poison_after: 0,
         }))
     }
 }
@@ -103,6 +107,14 @@ impl Runner for Firewall {
             "ip6tables" => 1,
             _ => panic!("unowned program"),
         };
+        if kernel.foreign_reads > 0 && kernel.read_count > kernel.poison_after {
+            // Parseqable but different: a foreign writer's rule in the chain.
+            kernel.foreign_reads -= 1;
+            return Ok(format!(
+                "{}\n-A nfqws2_bypass -d 192.0.2.99/32 -p udp -m udp --dport 999 -j ACCEPT",
+                kernel.tables[index].show()
+            ));
+        }
         Ok(kernel.tables[index].show())
     }
 
@@ -356,4 +368,42 @@ fn real_xtables_transport_restore() {
         assert_eq!(actual.0.len(), prior.0.len());
         assert_eq!(actual.0[2], prior.0[1]);
     }
+}
+
+#[test]
+fn real_keenetic_dumps_parse() {
+    for (raw, family) in [
+        (include_str!("data/d4.txt"), Family::V4),
+        (include_str!("data/d6.txt"), Family::V6),
+    ] {
+        let snap = Snapshot::parse(raw, family).unwrap().expect("active");
+        println!("{family:?} rules={}", snap.0.len());
+        let old = endpoints("162.159.195.8 2408\n188.114.97.100 2408\n217.60.27.243 443\n").unwrap();
+        let new = endpoints("31.59.157.86 443\n94.183.206.88 443\n162.159.195.8 8886\n162.159.195.32 2408\n217.60.27.243 443\n").unwrap();
+        let next = snap.project(family, &old, &new).unwrap();
+        println!("{family:?} next={} same={}", next.0.len(), next == snap);
+    }
+}
+
+#[test]
+fn concurrent_reload_between_read_and_confirm_is_retried() {
+    let fixture = Fixture::new();
+    let runner = Firewall::new();
+    {
+        let mut kernel = runner.0.lock().unwrap();
+        // One read returns a half-built chain, as an NDM reload would.
+        kernel.foreign_reads = 1;
+        kernel.poison_after = 2;
+    }
+    refresh_transport(fixture.request(), &runner, || Ok(())).unwrap();
+    let kernel = runner.0.lock().unwrap();
+    assert_eq!(
+        kernel.tables[0].rules,
+        [
+            "-d 192.0.2.11 -p udp -m udp --dport 321 -j ACCEPT",
+            "-s 192.0.2.11 -p udp -m udp --sport 321 -j ACCEPT",
+            STATIC4,
+            OTHER,
+        ]
+    );
 }

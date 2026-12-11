@@ -6,6 +6,7 @@ mod backup;
 mod blobs;
 mod blockcheck;
 mod bridge_mac;
+mod changelog;
 mod cli;
 mod data;
 mod dns;
@@ -18,6 +19,7 @@ mod monitor;
 mod packages;
 mod portforward;
 mod ports;
+mod preflight;
 #[cfg(unix)]
 mod process_group;
 mod release_assets;
@@ -191,14 +193,17 @@ async fn serve(
     // Go keeps the tunnel daemons alive on shutdown. Inspect their UAPI before
     // legacy client reconciliation marks an active, unowned Go policy pending.
     let go_handoff = nfqws2_awg_rules::kernel::handoff::pending(&state.store)?;
+    awg_rules::kernel::restore(&state).await;
+    dnsserver::autostart(&state).await;
     if !go_handoff {
+        // Go's manager applies its committed routing first and only then
+        // autostarts the client. `standalone()` refuses a routed client whose
+        // routes have no receipt, so the receipt must be rebuilt here or no
+        // tunnel starts after a reboot.
+        awg_rules::kernel::boot_apply(&state).await;
+        trace::awg::restore(&state).await;
         awg_profiles::restore(&state).await;
     }
-    awg_rules::kernel::restore(&state).await;
-    if !go_handoff {
-        trace::awg::restore(&state).await;
-    }
-    dnsserver::autostart(&state).await;
     awg_rules::kernel::start_go_handoff(&state).await;
     if go_handoff {
         // Publish the candidate's packet and DNS rules before restoring trace

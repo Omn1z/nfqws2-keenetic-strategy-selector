@@ -485,6 +485,23 @@ export default function AWG2() {
             ? <p className="text-xs text-muted" role="status"><MiniSpinner /> Настройки применяются: подготавливаем DNS и маршруты.</p>
             : routingState?.error
             ? <p className="text-xs text-bad" role="alert">Не удалось подготовить маршруты: {routingState.error}</p>
+            : routingState && routingState.revision > 0 && !routingState.ready && (routingState as any).revision > (routingState as any).applied_revision
+            ? (
+              <>
+                <p className="text-xs text-warn" role="status">Сохранённая ревизия маршрутов {(routingState as any).revision} не применена — на роутере действует {(routingState as any).applied_revision ?? "—"}.</p>
+                <Button mini className="mt-2" onClick={async () => {
+                  try {
+                    await api("POST", "/api/awg2/routing/apply", {});
+                    toast("Маршруты применены", "ok");
+                    void reload();
+                  } catch (e) {
+                    toast((e as Error).message, "err");
+                  }
+                }} disabled={mutationBusy}>
+                  Применить маршруты
+                </Button>
+              </>
+            )
             : routingState && routingState.revision > 0 && !routingState.ready
             ? <p className="text-xs text-warn" role="status">Готовность маршрутов пока не подтверждена.</p>
             : reconnectRevision > 0 && <p className="text-xs text-ink-soft" role="status">Маршруты применены. Открытые соединения нужно переподключить: перезагрузите уже открытый сайт или повторно подключите приложение.</p>}

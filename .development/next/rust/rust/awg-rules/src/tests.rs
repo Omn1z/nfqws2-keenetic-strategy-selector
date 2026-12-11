@@ -203,3 +203,21 @@ fn drafts_expand_snapshot_sources_and_reject_invalid_documents_without_mutation(
     assert!(preview(&db, &raw(&unknown)).is_err());
     assert_eq!(before, std::fs::read(file).unwrap());
 }
+
+#[test]
+fn geosite_category_names_may_contain_bang() {
+    let domain = crate::model::domain;
+    for value in [
+        "geosite:category-ai-!cn",
+        "geosite:geolocation-!cn",
+        "geoip:!cn",
+        "list:GeoBlock",
+    ] {
+        assert!(domain(value, true).is_ok(), "{value}");
+    }
+    let error = domain("geosite.dat:category-ai-!cn", true).unwrap_err();
+    assert!(
+        error.to_string().contains("geosite:, geoip: или list:"),
+        "{error}"
+    );
+}

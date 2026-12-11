@@ -34,7 +34,7 @@ impl Route {
     pub fn system() -> Self {
         Self {
             id: "nfqws".into(),
-            name: "Системный маршрут".into(),
+            name: "NFQWS".into(),
             interface: String::new(),
             available: true,
             index: 0,

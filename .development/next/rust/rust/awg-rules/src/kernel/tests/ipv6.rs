@@ -1038,6 +1038,50 @@ fn zones(db: &Store, z: Value) {
     })
     .unwrap();
 }
+
+/// A WARP-style peer keeps only `0.0.0.0/0` and reports IPv6 offline, so its
+/// v6 grants are stripped before verification. Go installs per-family rules
+/// and suppresses the AAAA answers it cannot route; the apply must not fail.
+/// The routeless v6 family is dropped instead of being pointed at a peer that
+/// would blackhole it, while the v4 family of the same zone stays live.
+#[test]
+fn zone_ipv6_an_offline_probe_cannot_carry_is_dropped_instead_of_failing_the_apply() {
+    let (_tmp, db, v4) = setup();
+    let router = Dual {
+        v4,
+        ..Default::default()
+    };
+    zones(
+        &db,
+        json!([{"enabled":true,"ips":["203.0.113.7/24","2001:db8:7::/48"]}]),
+    );
+    let v4_only = |cfg: &Value, iface: &str| {
+        let mut peer = peer(cfg, iface)?;
+        peer.ipv6_reachable = false;
+        peer.allowed.retain(|s| !s.contains(':'));
+        Ok(peer)
+    };
+    for op in [Operation::Apply, Operation::Commit] {
+        operate_at(&db, &router, op, 10, v4_only).unwrap();
+    }
+    let installed = Journal::read(&db).unwrap().installed;
+    let (mut v4_owner, mut v6_owner) = (None, None);
+    for (selector, primary) in installed.flows() {
+        let owner = installed.effective(selector, primary).map(str::to_owned);
+        match selector.dest.family() {
+            Family::V4 => v4_owner = Some(owner),
+            Family::V6 => v6_owner = Some(owner),
+            _ => {}
+        }
+    }
+    assert_eq!(v4_owner, Some(Some("awg0".to_string())));
+    assert_eq!(v6_owner, None);
+    // A tunnel that never verified is still a loud failure.
+    let doc = nfqws2_awg_profile::read(&db).unwrap();
+    let unresolved = plan::compile(&doc, None, true).unwrap();
+    let down = |_: &Value, _: &str| -> io::Result<LivePeer> { Err(err("пир не подтверждён")) };
+    assert!(plan::resolve(&doc, unresolved, false, None, down).is_err());
+}
 #[test]
 fn dual_stack_preserves_separate_kernel_tables_and_recovers_both_after_power_loss() {
     let (_tmp, db, v4) = setup();

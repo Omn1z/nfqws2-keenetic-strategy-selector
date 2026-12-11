@@ -101,10 +101,11 @@ pub(super) fn host(value: &str, wan: &[String]) -> io::Result<IpAddr> {
         .ok_or_else(|| invalid("не найден локальный адрес LAN; задайте адрес интерфейса вручную"))
 }
 
-struct InterfaceAddress {
-    name: String,
-    ip: IpAddr,
-    mask: Option<IpAddr>,
+#[derive(Debug, Clone)]
+pub struct InterfaceAddress {
+    pub name: String,
+    pub ip: IpAddr,
+    pub mask: Option<IpAddr>,
 }
 
 pub(crate) fn addresses() -> io::Result<Vec<(String, IpAddr)>> {
@@ -112,6 +113,11 @@ pub(crate) fn addresses() -> io::Result<Vec<(String, IpAddr)>> {
         .into_iter()
         .map(|addr| (addr.name, addr.ip))
         .collect())
+}
+
+/// Public version returning full InterfaceAddress for LAN discovery
+pub(crate) fn interface_addresses_full() -> io::Result<Vec<InterfaceAddress>> {
+    interface_addresses()
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -1024,7 +1024,10 @@ fn finish_dns_refresh(
 }
 fn inspect(db: &nfqws2_store::Store) -> io::Result<Value> {
     let s = kernel::inspect(db, &System)?;
-    Ok(serde_json::json!({"ready":s.ready,"active":s.active,"pending_commit":s.pending_commit}))
+    let saved = nfqws2_awg_profile::read(db)
+        .map(|doc| doc["routing_revision"].as_u64().unwrap_or(0))
+        .unwrap_or(0);
+    Ok(serde_json::json!({"ready":s.ready,"active":s.active,"pending_commit":s.pending_commit,"revision":s.revision,"applied_revision":s.revision,"saved_revision":saved}))
 }
 async fn worker(s: &Shared) -> watch::Sender<usize> {
     let mut slot = s.route_kernel.worker.lock().await;
@@ -1262,13 +1265,58 @@ async fn worker(s: &Shared) -> watch::Sender<usize> {
             if !last.is_empty() {
                 tokio::select! {_=tokio::time::sleep(Duration::from_secs(5))=>(),r=signal.changed()=>{if r.is_err(){return;}}}
             }
+            // After the scheduled work and mutex is dropped, check for stale routing revision
+            // and re-apply if the saved policy is ahead of what's live.
+            let resync = {
+                let saved = nfqws2_awg_profile::read(&state.store)
+                    .map(|doc| doc["routing_revision"].as_u64().unwrap_or(0))
+                    .unwrap_or(0);
+                let applied = kernel::inspect(&state.store, &System)
+                    .map(|s| s.revision)
+                    .unwrap_or(0);
+                if applied != 0 && saved > applied {
+                    Some((saved, applied))
+                } else {
+                    None
+                }
+            };
+            if let Some((saved_rev, applied_rev)) = resync {
+                // Retry discipline: skip if same revision was attempted < 300s ago
+                static RESYNC_STATE: std::sync::Mutex<Option<(u64, Instant)>> = std::sync::Mutex::new(None);
+                let should_skip = RESYNC_STATE.lock().map(|mut guard| {
+                    if let Some((rev, when)) = *guard {
+                        if rev == saved_rev && when.elapsed() < Duration::from_secs(300) {
+                            return true;
+                        }
+                    }
+                    *guard = Some((saved_rev, Instant::now()));
+                    false
+                }).unwrap_or(false);
+                if !should_skip {
+                    state.logs.append("awg2", "info", &format!("применение устаревшей ревизии маршрутов: сохранено {}, на роутере {}", saved_rev, applied_rev));
+                    let install_result = install_in_worker(&state).await;
+                    match install_result {
+                        Ok(()) => {
+                            state.logs.append("awg2", "info", &format!("ревизия {} успешно применена", saved_rev));
+                            // Clear resync state on success
+                            RESYNC_STATE.lock().map(|mut g| *g = None);
+                        }
+                        Err(e) => {
+                            state.logs.append("awg2", "warn", &format!("не удалось применить ревизию {}: {}", saved_rev, e));
+                        }
+                    }
+                }
+            }
         }
     });
     *slot = Some((tx.clone(), job));
     tx
 }
-async fn command(s: Shared, op: Operation) -> Result<Json<Value>, ApiError> {
-    let wake = worker(&s).await;
+async fn execute(
+    s: Shared,
+    op: Operation,
+    wake: tokio::sync::watch::Sender<usize>,
+) -> Result<Json<Value>, ApiError> {
     task(move || {
         let generation = s.route_kernel.generation.load(Ordering::Acquire);
         if matches!(op, Operation::Apply | Operation::Commit) {
@@ -1337,6 +1385,27 @@ async fn command(s: Shared, op: Operation) -> Result<Json<Value>, ApiError> {
         response
     })
     .await
+}
+
+async fn command(s: Shared, op: Operation) -> Result<Json<Value>, ApiError> {
+    let wake = worker(&s).await;
+    execute(s, op, wake).await
+}
+
+async fn install_in_worker(s: &Shared) -> Result<(), String> {
+    let generation = s.route_kernel.generation.load(std::sync::atomic::Ordering::Acquire);
+    let (wake, _rx) = tokio::sync::watch::channel(generation);
+    if let Err(e) = execute(s.clone(), Operation::Apply, wake.clone()).await {
+        s.logs
+            .append("awg2", "warn", &format!("применение маршрутов: {}", e.1));
+        return Err(e.1);
+    }
+    if let Err(e) = execute(s.clone(), Operation::Commit, wake).await {
+        s.logs
+            .append("awg2", "warn", &format!("закрепление маршрутов: {}", e.1));
+        return Err(e.1);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1432,6 +1501,56 @@ pub(crate) fn prepare_failed_apply_for_test(
 }
 async fn apply(State(s): State<Shared>) -> Result<Json<Value>, ApiError> {
     command(s, Operation::Apply).await
+}
+/// Runs right after a routing save, like the Go panel whose save path installs
+/// the policy. Failures are logged and surface through `routing_state`; the
+/// save itself stays acked so the form is not lost.
+pub(crate) async fn apply_saved(s: &Shared) -> Option<String> {
+    let wanted = match nfqws2_awg_rules::routing_wanted(&s.store) {
+        Ok(wanted) => wanted,
+        Err(e) => {
+            s.logs.append("awg2", "warn", &format!("чтение политики: {e}"));
+            return Some(e.to_string());
+        }
+    };
+    if !wanted {
+        if nfqws2_awg_rules::owns_routing(&s.store).unwrap_or(false) {
+            if let Err(e) = command(s.clone(), Operation::Teardown).await {
+                s.logs
+                    .append("awg2", "warn", &format!("снятие маршрутов: {}", e.1));
+                return Some(e.1);
+            }
+        }
+        return None;
+    }
+    match install(s).await {
+        Ok(()) => None,
+        Err(e) => Some(e),
+    }
+}
+/// Go's manager re-applies committed routing on start. The receipt it leaves is
+/// what lets a routed client pass `standalone()`; without it the launcher
+/// refuses every tunnel and no tunnel starts after a reboot.
+pub(crate) async fn boot_apply(s: &Shared) -> bool {
+    if nfqws2_awg_rules::owns_routing(&s.store).unwrap_or(true)
+        || !nfqws2_awg_rules::routing_wanted(&s.store).unwrap_or(false)
+    {
+        return false;
+    }
+    install(s).await.is_ok()
+}
+async fn install(s: &Shared) -> Result<(), String> {
+    if let Err(e) = command(s.clone(), Operation::Apply).await {
+        s.logs
+            .append("awg2", "warn", &format!("применение маршрутов: {}", e.1));
+        return Err(e.1);
+    }
+    if let Err(e) = command(s.clone(), Operation::Commit).await {
+        s.logs
+            .append("awg2", "warn", &format!("закрепление маршрутов: {}", e.1));
+        return Err(e.1);
+    }
+    Ok(())
 }
 async fn teardown(State(s): State<Shared>) -> Result<Json<Value>, ApiError> {
     command(s, Operation::Teardown).await

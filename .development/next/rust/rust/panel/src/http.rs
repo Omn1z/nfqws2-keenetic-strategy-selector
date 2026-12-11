@@ -46,6 +46,7 @@ pub struct AppState {
     pub tgws: crate::tgws::Service,
     pub proxy_fallback: crate::tgws::fallback::Cache,
     pub active_test: Arc<std::sync::atomic::AtomicBool>,
+    pub router_root: std::path::PathBuf,
 }
 pub type Shared = Arc<AppState>;
 
@@ -100,6 +101,7 @@ impl AppState {
                 router_root,
                 config.wan_ifaces.clone(),
                 awg_runtime,
+                config.clone(),
             ),
             config,
             store,
@@ -117,6 +119,7 @@ impl AppState {
             tgws,
             proxy_fallback: Default::default(),
             active_test: Default::default(),
+            router_root: router_root.to_path_buf(),
         }))
     }
 }
@@ -173,6 +176,8 @@ pub fn router(state: Shared) -> Router {
         .merge(crate::backup::routes())
         .merge(crate::portforward::routes())
         .merge(crate::ports::routes())
+        .merge(crate::changelog::routes())
+        .merge(crate::preflight::routes())
         .route("/api/system/restart", post(restart))
         .merge(crate::blockcheck::routes())
         .merge(crate::awg_profiles::routes())

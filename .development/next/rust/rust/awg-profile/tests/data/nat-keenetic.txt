@@ -1,0 +1,95 @@
+-P PREROUTING ACCEPT
+-P INPUT ACCEPT
+-P OUTPUT ACCEPT
+-P POSTROUTING ACCEPT
+-N _NDM_DNAT
+-N _NDM_DNS_FLT_REDIR
+-N _NDM_DNS_REDIRECT
+-N _NDM_EZ_BYPASS
+-N _NDM_EZ_DNAT
+-N _NDM_HOTSPOT_DNSREDIR
+-N _NDM_IC_REDIRECT
+-N _NDM_IKE1SRVVPN_NAT
+-N _NDM_IKE2SRVVPN_NAT
+-N _NDM_IPSEC_POSTROUTING_NAT
+-N _NDM_L2TPIPSECSRVVPN_NAT
+-N _NDM_MASQ
+-N _NDM_MASQ_BYPASS
+-N _NDM_OCSRVVPN_NAT
+-N _NDM_SL_PRIVATE
+-N _NDM_SNAT
+-N _NDM_SNAT_MAPT
+-N _NDM_SSTPSRVVPN_NAT
+-N _NDM_STATIC_DNAT
+-N _NDM_STATIC_LOOP
+-N _NDM_STATIC_SNAT
+-N _NDM_UPNP_REDIRECT_0
+-N _NDM_UPNP_REDIRECT_1
+-N _NDM_UPNP_REDIRECT_SYS
+-N _NDM_WGSRVVPN_NAT
+-N nfqws_nat
+-A PREROUTING -j _NDM_DNAT
+-A PREROUTING -j _NDM_DNS_REDIRECT
+-A PREROUTING -j _NDM_EZ_BYPASS
+-A PREROUTING -m ndmmark --ndmmark 0x0/0x8 -j _NDM_UPNP_REDIRECT_SYS
+-A PREROUTING -m ndmmark --ndmmark 0x0/0x8 -j _NDM_UPNP_REDIRECT_0
+-A PREROUTING -m ndmmark --ndmmark 0x0/0x8 -j _NDM_UPNP_REDIRECT_1
+-A OUTPUT -j _NDM_DNAT
+-A POSTROUTING -j _NDM_IPSEC_POSTROUTING_NAT
+-A POSTROUTING -j _NDM_SNAT
+-A POSTROUTING -j _NDM_SNAT_MAPT
+-A POSTROUTING -j _NDM_MASQ
+-A POSTROUTING -m ndmmark --ndmmark 0x0/0x4 -j MASQUERADE
+-A POSTROUTING -m ndmmark --ndmmark 0x20/0x0 -j MASQUERADE
+-A POSTROUTING -j nfqws_nat
+-A _NDM_DNAT -p udp -m ndmmark --ndmmark 0x4/0x0 -m udp --sport 67 --dport 68 -j RETURN
+-A _NDM_DNAT -p udp -m ndmmark --ndmmark 0x4/0x0 -m udp --sport 68 --dport 67 -j RETURN
+-A _NDM_DNAT -j _NDM_STATIC_DNAT
+-A _NDM_DNS_REDIRECT -j _NDM_DNS_FLT_REDIR
+-A _NDM_DNS_REDIRECT -j _NDM_IC_REDIRECT
+-A _NDM_DNS_REDIRECT -j _NDM_HOTSPOT_DNSREDIR
+-A _NDM_EZ_BYPASS -d 192.168.1.1/32 -j ACCEPT
+-A _NDM_EZ_BYPASS -d 172.16.6.1/32 -j ACCEPT
+-A _NDM_L2TPIPSECSRVVPN_NAT -o l2tp+ -j ACCEPT
+-A _NDM_L2TPIPSECSRVVPN_NAT -o l2tp+ -m ndmmark --ndmmark 0x10/0x0 -j ACCEPT
+-A _NDM_L2TPIPSECSRVVPN_NAT -o br0 -m ndmmark --ndmmark 0x10/0x0 -j ACCEPT
+-A _NDM_MASQ -j _NDM_MASQ_BYPASS
+-A _NDM_MASQ -s 192.168.1.0/24 ! -o br0 -m ndmmark --ndmmark 0x4/0x0 -j MASQUERADE
+-A _NDM_MASQ -s 10.1.30.0/24 ! -o br1 -m ndmmark --ndmmark 0x4/0x0 -j MASQUERADE
+-A _NDM_MASQ -s 172.16.1.0/24 ! -o br2 -m ndmmark --ndmmark 0x4/0x0 -j MASQUERADE
+-A _NDM_MASQ_BYPASS -s 224.0.0.0/4 -j ACCEPT
+-A _NDM_MASQ_BYPASS -d 224.0.0.0/4 -j ACCEPT
+-A _NDM_SL_PRIVATE -i ra6 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra3 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra14 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra11 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra4 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra12 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra5 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra13 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i ra10 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i br0 -j _NDM_EZ_DNAT
+-A _NDM_SL_PRIVATE -i nwg1 -j _NDM_EZ_DNAT
+-A _NDM_SNAT -j _NDM_STATIC_LOOP
+-A _NDM_SNAT -j _NDM_L2TPIPSECSRVVPN_NAT
+-A _NDM_SNAT -j _NDM_OCSRVVPN_NAT
+-A _NDM_SNAT -j _NDM_SSTPSRVVPN_NAT
+-A _NDM_SNAT -j _NDM_IKE1SRVVPN_NAT
+-A _NDM_SNAT -j _NDM_IKE2SRVVPN_NAT
+-A _NDM_SNAT -o eth3 -j _NDM_STATIC_SNAT
+-A _NDM_SNAT -j _NDM_WGSRVVPN_NAT
+-A _NDM_STATIC_DNAT -d 10.228.66.204/32 -p tcp -m tcp --dport 23245 -m ndmmark --ndmmark 0x0/0x0 -j NDMMARK --set-xndmmark 0x0/0x8
+-A _NDM_STATIC_DNAT -d 10.228.66.204/32 -p tcp -m tcp --dport 23245 -m ndmmark --ndmmark 0x0/0x0 -j DNAT --to-destination 127.0.0.1:22
+-A _NDM_STATIC_DNAT -d 10.228.66.204/32 -p tcp -m tcp --dport 3314 -m ndmmark --ndmmark 0x0/0x0 -j NDMMARK --set-xndmmark 0x0/0x8
+-A _NDM_STATIC_DNAT -d 10.228.66.204/32 -p udp -m udp --dport 3314 -m ndmmark --ndmmark 0x0/0x0 -j NDMMARK --set-xndmmark 0x0/0x8
+-A _NDM_STATIC_DNAT -d 10.228.66.204/32 -p tcp -m tcp --dport 3314 -m ndmmark --ndmmark 0x0/0x0 -j DNAT --to-destination 127.0.0.1:1433
+-A _NDM_STATIC_DNAT -d 10.228.66.204/32 -p udp -m udp --dport 3314 -m ndmmark --ndmmark 0x0/0x0 -j DNAT --to-destination 127.0.0.1:1433
+-A _NDM_STATIC_LOOP -s 192.168.1.0/24 -d 192.168.1.0/24 -o br0 -j SNAT --to-source 192.168.1.1
+-A _NDM_STATIC_LOOP -s 192.168.1.0/24 -o br0 -m ndmmark --ndmmark 0x4/0x0 -j SNAT --to-source 192.168.1.1
+-A _NDM_STATIC_LOOP -s 10.1.30.0/24 -d 10.1.30.0/24 -o br1 -j SNAT --to-source 10.1.30.1
+-A _NDM_STATIC_LOOP -s 10.1.30.0/24 -o br1 -m ndmmark --ndmmark 0x4/0x0 -j SNAT --to-source 10.1.30.1
+-A _NDM_STATIC_LOOP -s 172.16.1.0/24 -d 172.16.1.0/24 -o br2 -j SNAT --to-source 172.16.1.1
+-A _NDM_STATIC_LOOP -s 172.16.1.0/24 -o br2 -m ndmmark --ndmmark 0x4/0x0 -j SNAT --to-source 172.16.1.1
+-A _NDM_STATIC_SNAT -s 127.0.0.1/32 -p tcp -m tcp --sport 1433 -j MASQUERADE --to-ports 3314
+-A _NDM_STATIC_SNAT -s 127.0.0.1/32 -p udp -m udp --sport 1433 -j MASQUERADE --to-ports 3314
+-A nfqws_nat -o eth3 -p udp -m mark --mark 0x40000000/0x40000000 -j MASQUERADE

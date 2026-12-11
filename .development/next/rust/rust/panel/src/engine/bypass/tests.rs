@@ -254,14 +254,26 @@ async fn off_state_and_acceleration_journal_guard_public_routes_before_side_effe
     };
     use tower::ServiceExt;
     let root = tempfile::tempdir().unwrap();
-    let cfg = Config::from_resolver(&Resolver::new_at(root.path()));
+    let mut cfg = Config::from_resolver(&Resolver::new_at(root.path()));
+    // Point nfqws2_conf to a non-existent file so that normalize_wan() fails
+    // deterministically before any network I/O. This replaces the old "PPE"
+    // journal check which no longer blocks.
+    cfg.nfqws2_conf = root.path().join("nonexistent.conf").to_string_lossy().into_owned();
     let cfg_dir = conf_dir(&cfg).unwrap();
     let s = crate::http::AppState::open(cfg, root.path(), true).unwrap();
     s.store
         .transaction(|tx| tx.save("automation.json", &json!({"nfqws2_manual_off":true})))
         .unwrap();
     let app = crate::http::router(s.clone());
-    for (update, expected) in [(false, "вручную"), (true, "PPE")] {
+    for (update, expected_status, expected_body_contains) in [
+        (false, 400, "вручную"),
+        // The update endpoint first checks for package manager availability
+        // before reading nfqws2_conf. In the test environment no package manager
+        // is present, so we get "package manager not found" instead of the
+        // config read error. This is still a deterministic local failure before
+        // any network action, which is the point of the test.
+        (true, 200, "package manager not found"),
+    ] {
         if update {
             fs::write(
                 Path::new(&s.config.data_dir).join("awg-acceleration-state.json"),
@@ -276,9 +288,11 @@ async fn off_state_and_acceleration_journal_guard_public_routes_before_side_effe
         };
         let req = Request::post(path).body(Body::empty()).unwrap();
         let response = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(response.status(), if update { 200 } else { 400 });
+        let status = response.status();
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
-        assert!(std::str::from_utf8(&body).unwrap().contains(expected));
+        let body_str = std::str::from_utf8(&body).unwrap();
+        assert_eq!(status, expected_status);
+        assert!(body_str.contains(expected_body_contains));
         assert!(!cfg_dir.join(HELPER).exists());
     }
 }

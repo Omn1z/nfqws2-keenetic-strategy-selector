@@ -574,6 +574,31 @@ fn rule_prefix(value: &str, family: Family) -> Option<Prefix> {
         value.parse().ok()
     }
 }
+/// A rule selected only by `fwmark` never matches unmarked traffic, and the
+/// panel marks its own traffic with 0x20000000/0x10000000. Keenetic's policy
+/// routing (0x0FFFFxxx — see the Go panel's awgMarkCollision) therefore cannot
+/// carry AWG traffic past a higher-priority rule, even in a full tunnel.
+fn router_policy_mark(tokens: &[&str]) -> bool {
+    if after(tokens, "to").is_some() {
+        return false;
+    }
+    if after(tokens, "from").is_some_and(|v| v != "all") {
+        return false;
+    }
+    let Some(raw) = after(tokens, "fwmark") else {
+        return false;
+    };
+    let (value, mask) = raw.split_once('/').unwrap_or((raw, "0xffffffff"));
+    let parse = |s: &str| {
+        s.strip_prefix("0x")
+            .or_else(|| s.strip_prefix("0X"))
+            .map_or_else(|| s.parse::<u32>().ok(), |hex| u32::from_str_radix(hex, 16).ok())
+    };
+    let Some((value, mask)) = parse(value).zip(parse(mask)) else {
+        return false;
+    };
+    mask != 0 && value & mask & 0x3000_0000 == 0
+}
 pub(super) struct Kernel<'a> {
     pub run: &'a dyn Runner,
     pub deadline: Instant,
@@ -1412,10 +1437,10 @@ if test "$nft_needed" = 1; then command -v nft >/dev/null 2>&1 || exit 1; echo n
                                 .and_then(|v| rule_prefix(v, family))
                                 .is_some_and(|p| !p.overlaps(s.dest))
                     });
-                if !disjoint || full {
-                    return Err(err(
-                        "правило более высокого приоритета может обойти защиту AWG",
-                    ));
+                if !router_policy_mark(&w) && (!disjoint || full) {
+                    return Err(err(format!(
+                        "правило более высокого приоритета может обойти защиту AWG: {l}"
+                    )));
                 }
             }
             if w.first() == Some(&"68:")
@@ -1905,5 +1930,52 @@ fi"#;
             }
         }
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::router_policy_mark;
+
+    #[test]
+    fn keenetic_own_marks_do_not_count_as_a_legacy_bypass() {
+        // ip rule show on the router: 10: from all fwmark 0xffffa00 lookup main
+        assert!(router_policy_mark(&[
+            "10:",
+            "from",
+            "all",
+            "fwmark",
+            "0xffffa00",
+            "lookup",
+            "main"
+        ]));
+        assert!(router_policy_mark(&[
+            "1152:",
+            "from",
+            "all",
+            "fwmark",
+            "0xffffaaa",
+            "lookup",
+            "4096"
+        ]));
+        // The panel's own mark and a mask-only selector stay guarded.
+        assert!(!router_policy_mark(&[
+            "100:",
+            "from",
+            "all",
+            "fwmark",
+            "0x10000000/0x10000000",
+            "lookup",
+            "998"
+        ]));
+        assert!(!router_policy_mark(&[
+            "69:",
+            "from",
+            "all",
+            "to",
+            "0.0.0.0/0",
+            "fwmark",
+            "0/0x20000000",
+            "blackhole"
+        ]));
     }
 }

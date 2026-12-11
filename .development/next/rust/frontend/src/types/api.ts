@@ -663,6 +663,7 @@ export interface AwgRoutingState {
   applying: boolean;
   ready: boolean;
   error?: string;
+  applied_revision?: number;
 }
 /** Runtime observations are read-only and never become editable rule entries. */
 export interface AwgRoutingLearnedEntry {
@@ -818,6 +819,8 @@ export interface AwgStatus {
 export interface AwgEngineInfo {
   installed: boolean; awg_version: string; arch: string; supported: boolean; tun_ok: boolean; error?: string;
   awg3_supported?: boolean; update_available?: boolean; target_version?: string;
+  backend?: string;
+  native?: { detected: boolean; kernel: string; obfs_module: boolean; usable: boolean; reason: string };
 }
 export interface AwgClientStatus {
   running: boolean; iface_present: boolean; last_handshake: number; rx_bytes: number; tx_bytes: number;
@@ -999,13 +1002,18 @@ export interface GeoAutoConfig {
   enabled: boolean;
   geosite_url: string;
   geoip_url: string;
+  geosite2_url: string;
   interval_hours: number;
+  geosite2_enabled: boolean;
   last_fetched_at: number;
   last_error: string;
   last_geosite_at: number;
   last_geoip_at: number;
   last_geosite_len: number;
   last_geoip_len: number;
+  last_geosite2_at: number;
+  last_geosite2_len: number;
+  last_geosite2_error: string;
 }
 
 export interface Blobs {
@@ -1167,4 +1175,33 @@ export interface OpenWrtDnsState {
   conflict?: string;
   warnings: string[];
   revision: string;
+}
+
+export interface ChangelogSection {
+  title: string;
+  items: string[];
+}
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  sections: ChangelogSection[];
+  text: string[];
+}
+export interface ChangelogResponse {
+  version: string;
+  entries: ChangelogEntry[];
+}
+
+// Preflight /api/system/preflight
+export interface PreflightCheck {
+  id: string;
+  title: string;
+  ok: boolean;
+  detail: string;
+  install: string | null;
+}
+export interface PreflightResponse {
+  ok: boolean;
+  checks: PreflightCheck[];
 }

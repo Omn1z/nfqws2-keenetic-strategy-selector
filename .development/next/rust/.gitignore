@@ -24,3 +24,9 @@ build/
 # Local router backups, credentials, diagnostics and temporary test runtimes.
 /.tools/
 /.codex/
+
+# Router configuration dumps: contain real private keys, never commit.
+/awg.json
+/awg2.json
+/awg3.json
+/awg*.json

@@ -129,3 +129,21 @@ fn profile_transition_holds_route_lock_and_busy_watchdog_defers() {
         ["retried"]
     );
 }
+
+fn stale_revision(saved: u64, applied: u64) -> bool {
+    applied != 0 && saved > applied
+}
+
+#[test]
+fn stale_revision_cases() {
+    // equal - not stale
+    assert!(!stale_revision(70, 70));
+    // saved less than applied - not stale
+    assert!(!stale_revision(69, 70));
+    // saved greater than applied - stale
+    assert!(stale_revision(72, 70));
+    // applied is zero - not stale (no live routing)
+    assert!(!stale_revision(72, 0));
+    // saved is zero - not stale
+    assert!(!stale_revision(0, 70));
+}

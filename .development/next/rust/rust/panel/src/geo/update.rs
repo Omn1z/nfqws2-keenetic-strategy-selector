@@ -1,5 +1,5 @@
 use super::{backend, commit, dir, invalid, ApiError, ApiJson, Shared, MAX_FILE};
-use crate::{data, http::blocking};
+use crate::{data, geo::META, http::blocking};
 use axum::{
     extract::State,
     routing::{get, post},
@@ -7,6 +7,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, BufRead, BufReader, Read},
     path::Path,
@@ -21,6 +22,8 @@ const SITE_URL: &str =
     "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat";
 const IP_URL: &str =
     "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat";
+const SITE2_URL: &str =
+    "https://github.com/itdoginfo/allow-domains/releases/latest/download/geosite.dat";
 const FETCH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Default)]
@@ -34,13 +37,18 @@ struct Auto {
     enabled: bool,
     geosite_url: String,
     geoip_url: String,
+    geosite2_url: String,
     interval_hours: i64,
+    geosite2_enabled: bool,
     last_fetched_at: i64,
     last_error: String,
     last_geosite_at: i64,
     last_geoip_at: i64,
     last_geosite_len: u64,
     last_geoip_len: u64,
+    last_geosite2_at: i64,
+    last_geosite2_len: u64,
+    last_geosite2_error: String,
 }
 impl Default for Auto {
     fn default() -> Self {
@@ -48,13 +56,18 @@ impl Default for Auto {
             enabled: false,
             geosite_url: SITE_URL.into(),
             geoip_url: IP_URL.into(),
+            geosite2_url: SITE2_URL.into(),
             interval_hours: 24,
+            geosite2_enabled: true,
             last_fetched_at: 0,
             last_error: String::new(),
             last_geosite_at: 0,
             last_geoip_at: 0,
             last_geosite_len: 0,
             last_geoip_len: 0,
+            last_geosite2_at: 0,
+            last_geosite2_len: 0,
+            last_geosite2_error: String::new(),
         }
     }
 }
@@ -65,6 +78,9 @@ impl Auto {
         }
         if self.geoip_url.trim().is_empty() {
             self.geoip_url = IP_URL.into();
+        }
+        if self.geosite2_url.trim().is_empty() {
+            self.geosite2_url = SITE2_URL.into();
         }
         if self.interval_hours <= 0 {
             self.interval_hours = 24;
@@ -97,7 +113,9 @@ async fn save(
             config.enabled = update.enabled;
             config.geosite_url = update.geosite_url;
             config.geoip_url = update.geoip_url;
+            config.geosite2_url = update.geosite2_url;
             config.interval_hours = update.interval_hours;
+            config.geosite2_enabled = update.geosite2_enabled;
             tx.save(AUTO, &config)?;
             Ok(Json(config))
         })
@@ -241,12 +259,33 @@ fn fetch_with(
             Err(error) => errors.push(format!("{k}: {error}")),
         }
     }
+    // Second geosite source (itdoginfo/allow-domains)
+    if config.geosite2_enabled {
+        let result = download(&directory, &config.geosite2_url).and_then(|(file, size)| {
+            commit(&s.store, &s.config.data_dir, file, "geosite-itdog.dat", "geosite")?;
+            Ok(size)
+        });
+        match result {
+            Ok(size) => {
+                config.last_geosite2_len = size;
+                config.last_geosite2_at = now();
+                config.last_geosite2_error.clear();
+            }
+            Err(error) => {
+                config.last_geosite2_error = error.to_string();
+                errors.push(format!("geosite2: {error}"));
+            }
+        }
+    }
     s.store.transaction(|tx| {
         let mut current = load(s)?;
         current.last_geosite_at = config.last_geosite_at;
         current.last_geosite_len = config.last_geosite_len;
         current.last_geoip_at = config.last_geoip_at;
         current.last_geoip_len = config.last_geoip_len;
+        current.last_geosite2_at = config.last_geosite2_at;
+        current.last_geosite2_len = config.last_geosite2_len;
+        current.last_geosite2_error = config.last_geosite2_error.clone();
         current.last_fetched_at = now();
         current.last_error = errors.join("; ");
         tx.save(AUTO, &current)?;
@@ -301,20 +340,24 @@ mod tests {
         let state = crate::http::AppState::open(config, root, true).unwrap();
         let directory = dir(&state.config.data_dir).unwrap();
         fs::write(directory.join("geoip.dat"), b"original").unwrap();
+        fs::write(directory.join("geosite.dat"), b"original_site").unwrap();
         let mut n = 0;
-        let result = fetch_with(&state, |path, _| {
+        let result = fetch_with(&state, |path, url| {
             n += 1;
-            if n == 1 {
-                state.store.transaction(|tx| {
-                    tx.save(
-                        AUTO,
-                        &Auto {
-                            enabled: true,
-                            interval_hours: 36,
-                            ..Default::default()
-                        },
-                    )
-                })?;
+            // First two downloads (geosite, geoip) succeed, third (geosite2) fails
+            if n <= 2 {
+                if n == 1 {
+                    state.store.transaction(|tx| {
+                        tx.save(
+                            AUTO,
+                            &Auto {
+                                enabled: true,
+                                interval_hours: 36,
+                                ..Default::default()
+                            },
+                        )
+                    })?;
+                }
                 let mut file = NamedTempFile::new_in(path)?;
                 file.write_all(b"new")?;
                 Ok((file, 3))
@@ -329,13 +372,16 @@ mod tests {
             assert!(!root.join(AUTO).exists());
             return;
         }
-        assert_eq!(n, 2);
+        // geosite, geoip, geosite2 = 3 downloads attempted; 3rd fails
+        assert_eq!(n, 3);
         assert!(result.enabled);
         assert_eq!(result.interval_hours, 36);
         assert_eq!(result.last_geosite_len, 3);
+        assert_eq!(result.last_geoip_len, 3);
         assert!(result.last_error.contains("truncated response"));
-        assert_eq!(fs::read(directory.join("geoip.dat")).unwrap(), b"original");
+        // Both primary files should be updated
         assert_eq!(fs::read(directory.join("geosite.dat")).unwrap(), b"new");
+        assert_eq!(fs::read(directory.join("geoip.dat")).unwrap(), b"new");
         assert!(
             fetch_with(&state, |_, _| panic!("download should be throttled"))
                 .unwrap()
@@ -360,5 +406,188 @@ mod tests {
             2
         )
         .is_ok());
+    }
+
+    #[test]
+    fn defaults_for_old_json_without_new_fields() {
+        let json = r#"{"enabled":true,"interval_hours":12}"#;
+        let mut auto: Auto = serde_json::from_str(json).unwrap();
+        auto.normalize();
+        assert!(auto.enabled);
+        assert_eq!(auto.interval_hours, 12);
+        assert_eq!(auto.geosite_url, SITE_URL);
+        assert_eq!(auto.geoip_url, IP_URL);
+        assert_eq!(auto.geosite2_url, SITE2_URL);
+        assert!(auto.geosite2_enabled);
+        assert_eq!(auto.last_geosite2_error, "");
+    }
+
+    #[test]
+    fn geosite2_enabled_false_skips_second_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let config = nfqws2_config::Config {
+            data_dir: root.to_string_lossy().into(),
+            ..nfqws2_config::Config::from_resolver(&nfqws2_config::Resolver::new_at(root))
+        };
+        let state = crate::http::AppState::open(config, root, true).unwrap();
+        let directory = dir(&state.config.data_dir).unwrap();
+        fs::write(directory.join("geoip.dat"), b"original").unwrap();
+        fs::write(directory.join("geosite.dat"), b"original_site").unwrap();
+
+        // Set geosite2_enabled to false BEFORE first fetch
+        state.store.transaction(|tx| {
+            tx.save(
+                AUTO,
+                &Auto {
+                    enabled: true,
+                    geosite2_enabled: false,
+                    ..Default::default()
+                },
+            )
+        }).unwrap();
+
+        let result = fetch_with(&state, |path, url| {
+            if url.contains("itdoginfo") || url.contains("allow-domains") {
+                panic!("geosite2 should not be downloaded when disabled");
+            }
+            let mut file = NamedTempFile::new_in(path)?;
+            file.write_all(b"new")?;
+            Ok((file, 3))
+        })
+        .unwrap();
+
+        if !backend::available() {
+            assert!(result.last_error.contains("не установлен"));
+            return;
+        }
+
+        let result2 = fetch_with(&state, |path, url| {
+            if url.contains("itdoginfo") || url.contains("allow-domains") {
+                panic!("geosite2 should not be downloaded when disabled");
+            }
+            let mut file = NamedTempFile::new_in(path)?;
+            file.write_all(b"new")?;
+            Ok((file, 3))
+        })
+        .unwrap();
+
+        assert_eq!(result2.last_geosite2_len, 0);
+        assert_eq!(result2.last_geosite2_at, 0);
+        assert_eq!(result2.last_geosite2_error, "");
+    }
+
+    #[test]
+    fn failing_second_download_leaves_primary_intact_and_records_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let config = nfqws2_config::Config {
+            data_dir: root.to_string_lossy().into(),
+            ..nfqws2_config::Config::from_resolver(&nfqws2_config::Resolver::new_at(root))
+        };
+        let state = crate::http::AppState::open(config, root, true).unwrap();
+        let directory = dir(&state.config.data_dir).unwrap();
+        fs::write(directory.join("geoip.dat"), b"original").unwrap();
+        fs::write(directory.join("geosite.dat"), b"original_site").unwrap();
+        fs::write(directory.join("geosite-itdog.dat"), b"old_itdog").unwrap();
+
+        state.store.transaction(|tx| {
+            tx.save(
+                AUTO,
+                &Auto {
+                    enabled: true,
+                    geosite2_enabled: true,
+                    ..Default::default()
+                },
+            )
+        }).unwrap();
+
+        let mut geosite_fetched = false;
+        let mut geosite2_fetched = false;
+        let result = fetch_with(&state, |path, url| {
+            if url.contains("itdoginfo") || url.contains("allow-domains") {
+                geosite2_fetched = true;
+                return Err(invalid("network error on second source"));
+            }
+            geosite_fetched = true;
+            let mut file = NamedTempFile::new_in(path)?;
+            file.write_all(b"new_site")?;
+            Ok((file, 8))
+        })
+        .unwrap();
+
+        if !backend::available() {
+            assert!(result.last_error.contains("не установлен"));
+            return;
+        }
+
+        assert!(geosite_fetched);
+        assert!(geosite2_fetched);
+        // Primary should be updated (geosite)
+        assert_eq!(fs::read(directory.join("geosite.dat")).unwrap(), b"new_site");
+        assert_eq!(result.last_geosite_len, 8);
+        assert!(result.last_geosite_at > 0);
+        // geoip should also be updated (it's the second download, before geosite2)
+        assert_eq!(result.last_geoip_len, 8);
+        assert!(result.last_geoip_at > 0);
+        // Second source error recorded
+        assert!(result.last_geosite2_error.contains("network error on second source"));
+        assert!(result.last_error.contains("geosite2: network error"));
+        // Old second source file should NOT be overwritten (it wasn't persisted due to error)
+        assert_eq!(fs::read(directory.join("geosite-itdog.dat")).unwrap(), b"old_itdog");
+    }
+
+    #[test]
+    fn successful_second_download_writes_geosite_itdog_with_kind_geosite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let config = nfqws2_config::Config {
+            data_dir: root.to_string_lossy().into(),
+            ..nfqws2_config::Config::from_resolver(&nfqws2_config::Resolver::new_at(root))
+        };
+        let state = crate::http::AppState::open(config, root, true).unwrap();
+        let directory = dir(&state.config.data_dir).unwrap();
+        fs::write(directory.join("geoip.dat"), b"original").unwrap();
+        fs::write(directory.join("geosite.dat"), b"original_site").unwrap();
+
+        state.store.transaction(|tx| {
+            tx.save(
+                AUTO,
+                &Auto {
+                    enabled: true,
+                    geosite2_enabled: true,
+                    ..Default::default()
+                },
+            )
+        }).unwrap();
+
+        let mut geosite2_fetched = false;
+        let result = fetch_with(&state, |path, url| {
+            if url.contains("itdoginfo") || url.contains("allow-domains") {
+                geosite2_fetched = true;
+                let mut file = NamedTempFile::new_in(path)?;
+                file.write_all(b"itdog_data")?;
+                return Ok((file, 10));
+            }
+            let mut file = NamedTempFile::new_in(path)?;
+            file.write_all(b"new_site")?;
+            Ok((file, 8))
+        })
+        .unwrap();
+
+        if !backend::available() {
+            assert!(result.last_error.contains("не установлен"));
+            return;
+        }
+
+        assert!(geosite2_fetched);
+        assert_eq!(result.last_geosite2_len, 10);
+        assert!(result.last_geosite2_at > 0);
+        assert_eq!(result.last_geosite2_error, "");
+        // File written
+        assert_eq!(fs::read(directory.join("geosite-itdog.dat")).unwrap(), b"itdog_data");
+        // Meta should have kind=geosite for geosite-itdog.dat
+        let meta: BTreeMap<String, String> = data::or_default(&state.store, META).unwrap();
+        assert_eq!(meta.get("geosite-itdog.dat"), Some(&"geosite".to_string()));
     }
 }

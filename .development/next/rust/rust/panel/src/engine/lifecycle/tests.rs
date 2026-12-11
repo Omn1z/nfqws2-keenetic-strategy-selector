@@ -50,6 +50,19 @@ fn fixture(root: &Path) -> (Config, Store, Fixture) {
     let mut cfg = Config::from_resolver(&Resolver::new_at(root));
     cfg.nfqws2_conf = root.join("nfqws2.conf").to_string_lossy().into_owned();
     cfg.data_dir = root.join("data").to_string_lossy().into_owned();
+    // Create nfqws2_init as a non-executable file so that System::available()
+    // returns "init-скрипт NFQWS2 не исполняемый" instead of NotFound.
+    let init_path = root.join("opt/etc/init.d/S51nfqws2");
+    fs::create_dir_all(init_path.parent().unwrap()).unwrap();
+    fs::write(&init_path, "#!/bin/sh\necho fixture\n").unwrap();
+    let mut perms = fs::metadata(&init_path).unwrap().permissions();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(0o644);
+    }
+    fs::set_permissions(&init_path, perms).unwrap();
+    cfg.nfqws2_init = init_path.to_string_lossy().into_owned();
     fs::write(
         &cfg.nfqws2_conf,
         "ISP_INTERFACE=\"eth1,eth2\"\nNFQUEUE_NUM=321\n",
@@ -164,15 +177,42 @@ fn firewall_rule_verification_ignores_comments_and_other_queues() {
         "-A c -j NFQUEUE --queue-num 300",
         "-A c --queue-balance 299:301 -j NFQUEUE",
     ] {
-        assert!(queue_rule(line, 300));
+        assert!(queue_rule(line, 300).is_some());
     }
     for line in [
         r#"-A c --comment "-j NFQUEUE --queue-num 300" -j ACCEPT"#,
         "-A c -j NFQUEUE --queue-num 301",
         "-N NFQUEUE",
     ] {
-        assert!(!queue_rule(line, 300));
+        assert!(queue_rule(line, 300).is_none());
     }
+}
+
+/// A foreign chain that borrowed the queue number but keeps `--queue-bypass`
+/// is a legitimate co-user: the former Go panel and the firmware leave such
+/// rules behind and they must not block a restart. Anything the engine owns,
+/// or anything that would blackhole packets, still fails.
+#[test]
+fn firewall_rule_verification_ignores_foreign_bypass_rules() {
+    assert!(queue_rule(
+        "-A N2S_DNS_PRE -p udp --dport 53 -j NFQUEUE --queue-num 300 --queue-bypass",
+        300
+    )
+    .is_none());
+    assert!(queue_rule(
+        "-A nfqws_pre -j NFQUEUE --queue-num 300 --queue-bypass",
+        300
+    )
+    .is_some());
+    assert!(queue_rule("-A FORWARD -j NFQUEUE --queue-num 300", 300).is_some());
+    // The exact residue the removed Go DNS route leaves on a Keenetic: it must
+    // not block a restart, because both rules keep --queue-bypass.
+    let go_dns = "\
+-N N2S_DNS_POST
+-A PREROUTING -m connmark --mark 0x8000d500/0x8000ffff -j N2S_DNS_PRE
+-A N2S_DNS_POST -p tcp -m connbytes --connbytes 1:32 --connbytes-mode packets --connbytes-dir original -j NFQUEUE --queue-num 300 --queue-bypass
+-A N2S_DNS_PRE -p tcp -m connbytes --connbytes 1:32 --connbytes-mode packets --connbytes-dir reply -j NFQUEUE --queue-num 300 --queue-bypass";
+    assert!(queue_rule(go_dns, 300).is_none());
 }
 #[tokio::test]
 async fn normal_http_entry_points_keep_acceleration_and_unknown_services_intact() {
@@ -183,37 +223,54 @@ async fn normal_http_entry_points_keep_acceleration_and_unknown_services_intact(
     use tower::ServiceExt;
     let root = tempfile::tempdir().unwrap();
     let (cfg, db, _) = fixture(root.path());
+    // Residue of the removed Go controller: it must neither block NFQWS2 nor
+    // be touched by the engine endpoints (only a routing apply retires it).
     let journal = Path::new(&cfg.data_dir).join("awg-acceleration-state.json");
     fs::write(&journal, "fixture-owned-by-Go").unwrap();
     let state = crate::http::AppState::open(cfg, root.path(), true).unwrap();
     let app = crate::http::router(state.clone());
-    for path in [
-        "/api/nfqws2/start",
-        "/api/nfqws2/stop",
-        "/api/services/restart",
-    ] {
-        let req = Request::builder()
+    let post = |path: &'static str, body: &'static str| {
+        Request::builder()
             .method("POST")
             .uri(path)
-            .body(Body::from(
-                r#"{"services":["tgws","socks5","fixture","nfqws2"]}"#,
-            ))
-            .unwrap();
+            .body(Body::from(body))
+            .unwrap()
+    };
+    for path in ["/api/nfqws2/start", "/api/nfqws2/stop"] {
+        let req = post(path, r#"{"services":[]}"#);
         let resp = app.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), 200);
         let body: Value =
             serde_json::from_slice(&to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
-        if path.ends_with("restart") {
-            assert_eq!(body["results"].as_array().unwrap().len(), 4);
-            assert!(body["results"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|item| item["ok"] == false));
-        } else {
-            assert_eq!(body["ok"], false);
-            assert!(body["detail"].as_str().unwrap().contains("PPE"));
-        }
+        assert_eq!(body["ok"], false);
+        assert!(body["detail"].as_str().unwrap().contains("init-скрипт"));
+    }
+    assert!(!manual_off(&db).unwrap());
+    let resp = app
+        .clone()
+        .oneshot(post(
+            "/api/services/restart",
+            r#"{"services":["tgws","socks5","nfqws2"]}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(resp.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["results"].as_array().unwrap().len(), 3);
+    assert!(body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["ok"] == false));
+    // An empty list or an unknown name must be rejected, not silently ignored.
+    for bad in [r#"{"services":[]}"#, r#"{}"#, r#"{"services":["fixture"]}"#] {
+        let resp = app
+            .clone()
+            .oneshot(post("/api/services/restart", bad))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 400);
     }
     assert_eq!(fs::read_to_string(journal).unwrap(), "fixture-owned-by-Go");
     assert!(!manual_off(&db).unwrap());

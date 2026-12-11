@@ -667,11 +667,19 @@ pub async fn restore(state: &Shared) {
     let weak = std::sync::Arc::downgrade(state);
     tokio::spawn(async move {
         let mut last_error = String::new();
+        let mut last_apply = std::time::Instant::now();
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             let Some(s) = weak.upgrade() else {
                 break;
             };
+            // A start that raced the WAN cannot install the saved policy, and
+            // without its receipt every routed client stays refused. Retry the
+            // install at a slower pace than the client loop.
+            if last_apply.elapsed() >= std::time::Duration::from_secs(30) {
+                last_apply = std::time::Instant::now();
+                crate::awg_rules::kernel::boot_apply(&s).await;
+            }
             if !s.awg_runtime.has_managed_clients() {
                 continue;
             }

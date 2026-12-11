@@ -177,6 +177,11 @@ impl Prefix {
     pub fn contains(self, ip: IpAddr) -> bool {
         self.family() == Family::of(ip) && Self::masked(ip, self.bits) == self
     }
+    /// Return the IP address for a host prefix (is_host() == true).
+    pub fn addr(self) -> IpAddr {
+        debug_assert!(self.is_host());
+        self.network
+    }
     pub fn max_by_length(self, other: Self) -> Self {
         if self.bits >= other.bits {
             self

@@ -65,11 +65,52 @@ fn command(mut cmd: Command) -> io::Result<String> {
         String::from_utf8_lossy(&out.stderr).trim()
     )))
 }
+
+/// Run iptables, falling back when the firmware's iptables rejects the
+/// timeout value. KeeneticOS ships iptables 1.4.21: `-w N` is a bad argument
+/// (exit 2) and only bare `-w` is accepted, while newer images require a
+/// bound. Without this retry BlockCheck/selftest fails with exit status 2.
+fn iptables_with_wait(args: &[String]) -> io::Result<String> {
+    let mut last = None;
+    for wait in [Some("5"), Some(""), None] {
+        let mut cmd = Command::new("iptables");
+        match wait {
+            Some("") => {
+                cmd.arg("-w");
+            }
+            Some(value) => {
+                cmd.args(["-w", value]);
+            }
+            None => {}
+        }
+        cmd.args(["-t", "mangle"]).args(args);
+        crate::tied_to_parent(&mut cmd);
+        let out = match cmd.output() {
+            Ok(out) => out,
+            Err(e) => return Err(io::Error::new(e.kind(), format!("iptables: {e}"))),
+        };
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        let error = format!(
+            "iptables {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        // Exit status 2 is iptables' argument error; anything else is a real
+        // failure and must not be retried.
+        if out.status.code() != Some(2) {
+            return Err(io::Error::other(error));
+        }
+        last = Some(error);
+    }
+    Err(io::Error::other(
+        last.unwrap_or_else(|| "iptables fallback exhausted".into()),
+    ))
+}
 impl Firewall for System {
     fn iptables(&self, args: &[String]) -> io::Result<String> {
-        let mut cmd = Command::new("iptables");
-        cmd.args(["-w", "5", "-t", "mangle"]).args(args);
-        command(cmd)
+        iptables_with_wait(args)
     }
     fn addresses(&self) -> io::Result<BTreeSet<Ipv4Addr>> {
         let mut cmd = Command::new("ip");

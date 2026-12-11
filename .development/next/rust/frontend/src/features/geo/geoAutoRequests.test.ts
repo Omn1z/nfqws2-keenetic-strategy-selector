@@ -3,7 +3,23 @@ import test from "node:test";
 import type { GeoAutoConfig } from "@/types/api";
 import { createGeoAutoRequests, mergeGeoAutoDraft } from "./geoAutoRequests";
 
-const initial: GeoAutoConfig = { enabled: false, interval_hours: 24, geosite_url: "site-old", geoip_url: "ip-old", last_fetched_at: 0, last_error: "", last_geosite_at: 0, last_geoip_at: 0, last_geosite_len: 0, last_geoip_len: 0 };
+const initial: GeoAutoConfig = {
+  enabled: false,
+  interval_hours: 24,
+  geosite_url: "site-old",
+  geoip_url: "ip-old",
+  geosite2_url: "site2-old",
+  geosite2_enabled: true,
+  last_fetched_at: 0,
+  last_error: "",
+  last_geosite_at: 0,
+  last_geoip_at: 0,
+  last_geosite_len: 0,
+  last_geoip_len: 0,
+  last_geosite2_at: 0,
+  last_geosite2_len: 0,
+  last_geosite2_error: "",
+};
 
 test("geo blur-save followed immediately by toggle and fetch retains every settings snapshot in order", async () => {
   const calls: string[] = [], acknowledged: GeoAutoConfig[] = [];

@@ -378,7 +378,7 @@ impl Runtime {
             a => a,
         };
         if !cfg!(target_os = "linux") {
-            return json!({"installed":false,"arch":arch,"supported":false,"tun_ok":false,"error":"клиент AWG2 поддерживается только на роутере (Linux)","awg_version":"","awg3_supported":false,"update_available":false,"target_version":""});
+            return json!({"installed":false,"arch":arch,"supported":false,"tun_ok":false,"error":"клиент AWG2 поддерживается только на роутере (Linux)","awg_version":"","awg3_supported":false,"update_available":false,"target_version":"","backend":"bundled","native":{"detected":false,"kernel":"","obfs_module":false,"usable":false,"reason":""}});
         }
         let mut info = json!({"installed":false,"target_version":TARGET,"awg_version":"","awg3_supported":false,"update_available":false});
         if let Ok(meta) = self.engine.metadata() {
@@ -396,7 +396,32 @@ impl Runtime {
         info["arch"] = json!(arch);
         info["supported"] = json!(matches!(arch, "arm64" | "arm" | "mips" | "mipsle"));
         info["tun_ok"] = json!(self.root.join("dev/net/tun").exists());
+        info["backend"] = json!("bundled");
+        info["native"] = json!(self.detect_native_awg());
         info
+    }
+
+    fn detect_native_awg(&self) -> Value {
+        let mut kernel = String::new();
+        let mut obfs_module = false;
+        if let Ok(mut f) = File::open(self.root.join("proc/version")) {
+            let _ = f.read_to_string(&mut kernel);
+        }
+        if let Ok(mut f) = File::open(self.root.join("proc/modules")) {
+            let mut mods = String::new();
+            let _ = f.read_to_string(&mut mods);
+            obfs_module = mods.lines().any(|l| l.split_whitespace().next() == Some("xt_WGOBFS"));
+        }
+        let detected = kernel.contains("ndm");
+        let usable = false;
+        let reason = if detected && obfs_module {
+            "прошивка поддерживает wireguard asc и xt_WGOBFS; обфускация включается при поднятии интерфейса (UpdateObfs), панель этот путь пока не использует и работает через встроенный amneziawg-go".to_string()
+        } else if detected {
+            "прошивка основана на ndm, но xt_WGOBFS не загружен".to_string()
+        } else {
+            "нативный AmneziaWG не обнаружен".to_string()
+        };
+        json!({"detected":detected,"kernel":kernel.trim(),"obfs_module":obfs_module,"usable":usable,"reason":reason})
     }
     pub fn client(&self, cfg: &Value, iface: &str, budget: Duration) -> Value {
         self.client_observation(cfg, iface, budget).0
@@ -837,5 +862,44 @@ mod tests {
             inspect(&v, &format!("{m}=>\tlocal.invalid/replacement\tv100.0.0"))["update_available"],
             true
         );
+    }
+
+    #[test]
+    fn native_awg_detected_when_ndm_kernel_and_xt_wgobfs() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("proc")).unwrap();
+        std::fs::write(dir.path().join("proc/version"), "Linux version 4.9.223 (ndm@builder) #1 SMP").unwrap();
+        std::fs::write(dir.path().join("proc/modules"), "xt_WGOBFS 12345 0 - Live 0x00000000\n").unwrap();
+        let rt = Runtime::new(dir.path(), dir.path().join("engine"));
+        let native = rt.detect_native_awg();
+        assert_eq!(native["detected"], true);
+        assert!(native["kernel"].as_str().unwrap().contains("ndm"));
+        assert_eq!(native["obfs_module"], true);
+        assert_eq!(native["usable"], false);
+        assert!(native["reason"].as_str().unwrap().contains("прошивка поддерживает wireguard asc и xt_WGOBFS"));
+    }
+
+    #[test]
+    fn native_awg_partial_detected_when_ndm_but_no_obfs() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("proc")).unwrap();
+        std::fs::write(dir.path().join("proc/version"), "Linux version 4.9.223 (ndm@builder) #1 SMP").unwrap();
+        std::fs::write(dir.path().join("proc/modules"), "xt_other 12345 0 - Live 0x00000000\n").unwrap();
+        let rt = Runtime::new(dir.path(), dir.path().join("engine"));
+        let native = rt.detect_native_awg();
+        assert_eq!(native["detected"], true);
+        assert_eq!(native["obfs_module"], false);
+        assert_eq!(native["usable"], false);
+        assert!(native["reason"].as_str().unwrap().contains("xt_WGOBFS не загружен"));
+    }
+
+    #[test]
+    fn native_awg_not_detected_on_empty_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = Runtime::new(dir.path(), dir.path().join("engine"));
+        let native = rt.detect_native_awg();
+        assert_eq!(native["detected"], false);
+        assert_eq!(native["usable"], false);
+        assert!(native["reason"].as_str().unwrap().contains("не обнаружен"));
     }
 }

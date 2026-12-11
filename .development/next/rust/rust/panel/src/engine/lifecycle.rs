@@ -47,11 +47,23 @@ fn remove_runtime(path: &Path) -> io::Result<()> {
         Err(e) => Err(e),
     }
 }
-fn queue_rule(output: &str, queue: i32) -> bool {
+/// Chains the NFQWS2 init script creates and later removes. A rule left in one
+/// of them means the cleanup failed and packets would still be queued.
+fn owned_chain(chain: &str) -> bool {
+    matches!(chain, "nfqws_pre" | "nfqws_post" | "nfqws2_bypass")
+}
+/// First rule in `output` that still sends packets to `queue` after the engine
+/// stopped. Two cases are real leftovers: a rule inside a chain the engine owns,
+/// and a rule that lacks `--queue-bypass` (it would blackhole traffic because no
+/// listener is attached). Rules of foreign owners with `--queue-bypass` are
+/// legitimate users of the same queue number and must not block a restart —
+/// Keenetic firmware and the former Go panel leave such rules behind.
+fn queue_rule(output: &str, queue: i32) -> Option<String> {
     output
         .lines()
         .filter(|line| line.starts_with("-A ") && line.contains("NFQUEUE"))
-        .any(|line| {
+        .find_map(|line| {
+            let chain = line[3..].split_whitespace().next().unwrap_or_default();
             // Remove quoted comments before checking the actual target and its arguments.
             let mut quoted = false;
             let mut escaped = false;
@@ -74,7 +86,7 @@ fn queue_rule(output: &str, queue: i32) -> bool {
                 })
                 .collect();
             let words: Vec<_> = words.split_whitespace().collect();
-            words.windows(2).any(|p| p == ["-j", "NFQUEUE"])
+            let targets = words.windows(2).any(|p| p == ["-j", "NFQUEUE"])
                 && words.windows(2).any(|p| {
                     if p[0] == "--queue-num" {
                         return p[1].parse::<i32>() == Ok(queue);
@@ -85,9 +97,15 @@ fn queue_rule(output: &str, queue: i32) -> bool {
                     p[1].split_once(':')
                         .and_then(|(a, b)| Some(a.parse::<i32>().ok()?..=b.parse::<i32>().ok()?))
                         .is_some_and(|r| r.contains(&queue))
-                })
+                });
+            if !targets {
+                return None;
+            }
+            let bypass = words.contains(&"--queue-bypass");
+            (owned_chain(chain) || !bypass).then(|| format!("{chain}: {}", line[3..].trim()))
         })
 }
+
 fn firewall_stopped(
     cfg: &Config,
     queue: i32,
@@ -113,11 +131,15 @@ fn firewall_stopped(
                 Err(e) => return Err(e),
             },
         };
-        if queue_rule(&rules, queue)
-            || (queue != cfg.main_queue && queue_rule(&rules, cfg.main_queue))
-        {
+        let extra = queue != cfg.main_queue;
+        let found = queue_rule(&rules, queue).or_else(|| {
+            extra
+                .then(|| queue_rule(&rules, cfg.main_queue))
+                .flatten()
+        });
+        if let Some(rule) = found {
             return Err(io::Error::other(format!(
-                "в {executable} осталось правило NFQUEUE для NFQWS2"
+                "в {executable} осталось правило NFQUEUE для NFQWS2 ({rule})"
             )));
         }
     }
@@ -231,14 +253,13 @@ fn persist(db: &Store, off: bool) -> io::Result<()> {
 }
 pub(crate) fn pause_acceleration(
     db: &Store,
-    cfg: &Config,
+    _cfg: &Config,
 ) -> io::Result<nfqws2_awg_rules::kernel::EngineChange> {
-    // Selective PPE state belongs to the controller that created this journal.
-    match Path::new(&cfg.data_dir).join("awg-acceleration-state.json").symlink_metadata() {
-        Ok(_) => Err(invalid("Обнаружен журнал ускорения AWG. Для сохранения настроек PPE требуется контроллер ускорения Go.")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => nfqws2_awg_rules::kernel::pause_for_engine(db, &System),
-        Err(e) => Err(e),
-    }
+    // The Go controller no longer exists on this router: its acceleration
+    // journal is residue, and the native module already retires a provably
+    // stale one. Refusing to start NFQWS2 over a leftover file would make the
+    // service unusable for no gain.
+    nfqws2_awg_rules::kernel::pause_for_engine(db, &System)
 }
 fn change(
     db: &Store,
@@ -260,9 +281,6 @@ fn change(
         return Ok(());
     }
     let _acceleration = pause_acceleration(db, cfg)?;
-    if action == Action::Stop && !off {
-        persist(db, true)?;
-    }
     if !already_running {
         engine.commands.available(cfg)?;
     }
@@ -277,12 +295,13 @@ fn change(
     } else {
         engine.operate(cfg, action)
     };
-    let result = result.and_then(|()| {
-        if action == Action::Start && off {
-            persist(db, false)
-        } else {
-            Ok(())
-        }
+    let result = result.and_then(|()| match (action, off) {
+        // A manual preference describes what the engine actually did: a stop
+        // that never ran (missing init script, failed cleanup) must not leave
+        // the service marked as manually disabled.
+        (Action::Stop, false) => persist(db, true),
+        (Action::Start, true) => persist(db, false),
+        _ => Ok(()),
     });
     if let Err(error) = result {
         if action == Action::Start && off {
@@ -417,13 +436,30 @@ async fn single(s: Shared, action: Action) -> Result<Json<Outcome>, ApiError> {
 }
 #[derive(Deserialize)]
 struct Services {
-    #[serde(default)]
     services: Vec<String>,
 }
 async fn restart(
     State(s): State<Shared>,
     ApiJson(req): ApiJson<Services>,
 ) -> Result<Json<Value>, ApiError> {
+    // A missing body used to restart nothing and still answer 200, which reads
+    // as success in the UI. Name every service explicitly instead.
+    if req.services.is_empty() {
+        return Err(ApiError(
+            axum::http::StatusCode::BAD_REQUEST,
+            "не указаны сервисы для перезапуска".into(),
+        ));
+    }
+    if let Some(name) = req
+        .services
+        .iter()
+        .find(|name| !matches!(name.as_str(), "nfqws2" | "tgws" | "socks5"))
+    {
+        return Err(ApiError(
+            axum::http::StatusCode::BAD_REQUEST,
+            format!("неизвестный сервис: {name}"),
+        ));
+    }
     let rows = tokio::spawn(async move {
         let mut rows = Vec::new();
         for name in req.services {

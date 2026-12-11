@@ -375,7 +375,7 @@ func (a *App) autoPickAllowed(reason string) bool {
 
 // runAutoPick performs scan → pick top coefficient → apply. Blocks the caller
 // until done (caller is responsible for running it in a goroutine).
-sdfunc (a *App) runAutoPick(reason string) {
+func (a *App) runAutoPick(reason string) {
 	if !a.autoPickAllowed(reason) {
 		return
 	}
