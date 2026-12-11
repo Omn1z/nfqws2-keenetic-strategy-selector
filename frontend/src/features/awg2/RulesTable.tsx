@@ -49,7 +49,6 @@ export const routingDefaultTunnelID = (tunnels: Pick<Awg2ServerSummary, "id" | "
 
 interface Props {
   r: AwgRoutingConfig;
-  saveRouting: (r: AwgRoutingConfig) => Promise<boolean>;
   saving: boolean;
   visible: boolean;
   st: Awg2Status;
@@ -57,9 +56,10 @@ interface Props {
   runRead: RoutingReadTask;
   importRules: ImportRoutingRules;
   hasDraft: boolean;
+  onZonesChange: (zones: AwgZone[]) => void;
 }
 
-export default function RulesTable({ r, saveRouting, saving, visible, st, reload, runRead, importRules, hasDraft }: Props) {
+export default function RulesTable({ r, saving, visible, st, reload, runRead, importRules, hasDraft, onZonesChange }: Props) {
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [newZone, setNewZone] = useState<AwgZone | null>(null);
   const newZoneMarker = useRef(Symbol("new-routing-rule"));
@@ -79,12 +79,11 @@ export default function RulesTable({ r, saveRouting, saving, visible, st, reload
   // The pane owns the save lock and optimistic state. Row actions and the
   // settings form therefore cannot send competing snapshots of the rules.
   const applyOp = (op: (zs: AwgZone[]) => AwgZone[]) => {
-    if (saving) return Promise.resolve(false);
     const nextZones = op(zones).map((z, i) => {
       return { ...prepareRuleConnection(z, tunnelIDs), order: i + 1 };
     });
-    const next: AwgRoutingConfig = { ...r, zones: nextZones };
-    return saveRouting(next);
+    onZonesChange(nextZones);
+    return Promise.resolve(true);
   };
 
   const setZ = (i: number, patch: Partial<AwgZone>) => applyOp((zs) => zs.map((z, j) => (j === i ? { ...z, ...patch } : z)));
@@ -229,8 +228,8 @@ export default function RulesTable({ r, saveRouting, saving, visible, st, reload
                   </td>
                   <td className="px-2 py-1.5">
                     <div className="flex items-center justify-end gap-1">
-                      <Button mini variant="ghost" onClick={() => move(i, -1)} disabled={saving || i === 0} title="Выше">▲</Button>
-                      <Button mini variant="ghost" onClick={() => move(i, +1)} disabled={saving || i === zones.length - 1} title="Ниже">▼</Button>
+                      <Button mini variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} title="Выше">▲</Button>
+                      <Button mini variant="ghost" onClick={() => move(i, +1)} disabled={i === zones.length - 1} title="Ниже">▼</Button>
                       <Button mini variant="ghost" onClick={() => setEditIdx(i)} disabled={saving} title="Изменить">✎</Button>
                       <Button mini variant="ghost" onClick={() => dup(i)} disabled={saving} title="Дублировать">⎘</Button>
                       <Button mini variant="danger" onClick={() => void del(i)} disabled={saving} title="Удалить">✕</Button>

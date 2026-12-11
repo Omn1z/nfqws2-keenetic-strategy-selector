@@ -1,5 +1,5 @@
 # Pinned AmneziaWG 3.1 source with our security lock and router memory overlay.
-# Requires Go 1.26.11+.
+# Requires Go 1.26.11+ and Cargo on the build host.
 # Set GOVULNCHECK to check an audit build per target, kept outside release assets.
 param([string]$Go = "go", [string]$Ref = "v3.1.20260828")
 $ErrorActionPreference = "Stop"
@@ -8,7 +8,7 @@ $engineWork = Join-Path $projectRoot '.engine-build'
 $engineSource = Join-Path $engineWork 'amneziawg-go'
 $outputDir = Join-Path $projectRoot 'dist'
 $moduleFile = Join-Path $projectRoot 'internal/services/awg/engine-deps.mod'
-$memoryTool = Join-Path $projectRoot 'scripts/engine-memory-overlay/main.go'
+$workspaceManifest = Join-Path $projectRoot 'Cargo.toml'
 New-Item -ItemType Directory -Force -Path $engineWork,$outputDir | Out-Null
 if (-not (Test-Path -LiteralPath (Join-Path $engineSource '.git'))) {
     git clone --no-checkout --depth 1 https://github.com/amnezia-vpn/amneziawg-go $engineSource
@@ -20,7 +20,7 @@ git -C $engineSource checkout --detach $Ref
 if ($LASTEXITCODE) { throw 'engine checkout failed' }
 # The dependency lock must be reviewed together with any source-pin update.
 if ((git -C $engineSource rev-parse HEAD) -ne 'b5928efb6ca19f0153958460c3d141f04abc5c2e') { throw 'unexpected upstream revision for dependency lock' }
-$memoryOverlay = & $Go run $memoryTool -source $engineSource -output (Join-Path $engineWork 'router-memory')
+$memoryOverlay = & cargo run --manifest-path $workspaceManifest --locked --quiet -p nfqws2-engine-overlay -- -source $engineSource -output (Join-Path $engineWork 'router-memory')
 if ($LASTEXITCODE) { throw 'engine memory overlay generation failed' }
 
 $savedEnv = @{}

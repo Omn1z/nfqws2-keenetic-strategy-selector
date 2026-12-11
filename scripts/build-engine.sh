@@ -7,7 +7,7 @@
 # like our own binary.
 #
 # Output: dist/awg-engine-linux-<arch>.tar.gz (+ .sha256), each containing
-# `amneziawg-go`. Runs on a Linux CI host. Needs: go >= 1.26.11, git, tar.
+# `amneziawg-go`. The Linux build host needs Go >= 1.26.11, Cargo, git and tar.
 # Set GOVULNCHECK to the scanner executable to check an audit build per target.
 # Audit builds retain symbols and stay in .engine-build, outside release assets.
 set -e
@@ -17,7 +17,6 @@ AWG_GO_REF="${AWG_GO_REF:-v3.1.20260828}"
 OUT="$(pwd)/dist"
 WORK="$(pwd)/.engine-build"
 MODFILE="$(pwd)/internal/services/awg/engine-deps.mod"
-MEMORY_TOOL="$(pwd)/scripts/engine-memory-overlay/main.go"
 mkdir -p "$OUT" "$WORK"
 
 [ -d "$WORK/amneziawg-go/.git" ] || git clone --no-checkout --depth 1 "$AWG_GO_REPO" "$WORK/amneziawg-go"
@@ -27,7 +26,7 @@ git -C "$WORK/amneziawg-go" checkout --detach "$AWG_GO_REF"
 # The dependency lock is reviewed for this exact source revision. Updating the
 # engine requires reviewing the lock too; changing the tag alone is unsafe.
 [ "$(git -C "$WORK/amneziawg-go" rev-parse HEAD)" = b5928efb6ca19f0153958460c3d141f04abc5c2e ] || { echo "unexpected upstream revision for dependency lock" >&2; exit 1; }
-OVERLAY="$(go run "$MEMORY_TOOL" -source "$WORK/amneziawg-go" -output "$WORK/router-memory")"
+OVERLAY="$(cargo run --locked --quiet -p nfqws2-engine-overlay -- -source "$WORK/amneziawg-go" -output "$WORK/router-memory")"
 
 build() { # name GOARCH GOARM GOMIPS
   name="$1"

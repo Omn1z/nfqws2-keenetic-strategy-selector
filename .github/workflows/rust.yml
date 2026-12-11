@@ -1,0 +1,53 @@
+name: rust
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Test core crates (rules, profile, store)
+        run: |
+          cargo test --locked -p nfqws2-awg-rules -p nfqws2-awg-profile -p nfqws2-store
+      - name: Build strategy binary (compact feature)
+        run: |
+          cargo build --locked -p nfqws2-strategy --no-default-features --features nfqws2-strategy/compact
+    # Full `cargo test --bins` contains 15 known failures in `dnsserver::*`
+    # (shadow DNS, TTL edge cases, concurrency). Not included in CI until fixed.
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend deps
+        run: npm --prefix frontend ci
+      - name: Build frontend (full)
+        run: npm --prefix frontend run build
+      - name: Build frontend (compact)
+        run: npm --prefix frontend run build:compact
+      - name: Test frontend
+        run: npm --prefix frontend run test

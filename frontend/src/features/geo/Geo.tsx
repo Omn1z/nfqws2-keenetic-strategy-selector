@@ -98,13 +98,19 @@ function GeoAutoPanel({ onChanged, onSnapshot }: { onChanged: () => void | Promi
       </div>
       <Field label="geosite.dat URL"><Input value={cfg.geosite_url} onChange={(e) => edit({ geosite_url: e.target.value })} onBlur={() => { void save({}); }} /></Field>
       <Field label="geoip.dat URL"><Input value={cfg.geoip_url} onChange={(e) => edit({ geoip_url: e.target.value })} onBlur={() => { void save({}); }} /></Field>
+      <div className="flex flex-wrap items-center gap-3">
+        <Switch checked={cfg.geosite2_enabled} disabled={busy} onChange={(v) => { void save({ geosite2_enabled: v }); }} label="Второй geosite (allow-domains)" />
+      </div>
+      <Field label="Второй geosite (allow-domains)"><Input value={cfg.geosite2_url} onChange={(e) => edit({ geosite2_url: e.target.value })} onBlur={() => { void save({}); }} disabled={!cfg.geosite2_enabled} /></Field>
       </fieldset>
       {error && <p role="alert" className="mt-3 text-xs text-bad [overflow-wrap:anywhere]">{error}</p>}
       <div className="mt-3 grid grid-cols-1 gap-2 border-t border-line-soft pt-3 text-[11px] leading-relaxed text-muted [overflow-wrap:anywhere] sm:grid-cols-2">
         <div>Последняя попытка обновления: <b className="text-ink">{fmtAgo(cfg.last_fetched_at)}</b></div>
         <div>geosite.dat: <b className="text-ink">{fmtSize(cfg.last_geosite_len)}</b> ({fmtAgo(cfg.last_geosite_at)})</div>
         <div>geoip.dat: <b className="text-ink">{fmtSize(cfg.last_geoip_len)}</b> ({fmtAgo(cfg.last_geoip_at)})</div>
+        <div>Второй geosite: <b className="text-ink">{fmtSize(cfg.last_geosite2_len)}</b> ({fmtAgo(cfg.last_geosite2_at)})</div>
         {cfg.last_error && <div className="text-bad sm:col-span-2">Ошибка: {cfg.last_error}</div>}
+        {cfg.last_geosite2_error && <div className="text-bad sm:col-span-2">Ошибка второго geosite: {cfg.last_geosite2_error}</div>}
       </div>
     </Card>
   );

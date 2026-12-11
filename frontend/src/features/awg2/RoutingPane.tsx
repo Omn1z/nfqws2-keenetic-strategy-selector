@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { Field, Select } from "@/components/ui/form";
-import type { Awg2Status, AwgRoutingConfig, AwgRulesImportResult, AwgZone } from "@/types/api";
+import type { Awg2Status, AwgRoutingConfig, AwgRulesImportResult, AwgZone, PreflightResponse, PreflightCheck } from "@/types/api";
 import RulesTable from "./RulesTable";
 import type { ImportRoutingRules, RoutingReadTask } from "./RulesTransferModal";
 import { prepareRuleConnection } from "./routingRules";
@@ -38,12 +38,26 @@ export default function RoutingPane({ st, reload, visible, onBusyChange, externa
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [preflight, setPreflight] = useState<PreflightResponse | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(true);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
   const saveInFlight = useRef(false);
   const routingKey = JSON.stringify(routingFromStatus(st));
   const observedRoutingKey = useRef(routingKey);
   const pendingRouting = useRef<AwgRoutingConfig | null>(null);
   const blocked = busy || externalBusy;
   const tunnelIDs = new Set(st.servers.map((server) => server.id));
+
+  // Fetch preflight on mount and after install
+  useEffect(() => {
+    let cancelled = false;
+    setPreflightLoading(true);
+    setPreflightError(null);
+    api<PreflightResponse>("GET", "/api/system/preflight")
+      .then((data) => { if (!cancelled) { setPreflight(data); setPreflightLoading(false); } })
+      .catch((e) => { if (!cancelled) { setPreflightError(e.message); setPreflightLoading(false); } });
+    return () => { cancelled = true; };
+  }, [st.engine.installed, reload]);
   // Polls often change handshake counters without changing configuration.
   // Only a genuinely new routing snapshot can replace a clean local form.
   useEffect(() => {
@@ -62,6 +76,11 @@ export default function RoutingPane({ st, reload, visible, onBusyChange, externa
   const markSaved = (next: AwgRoutingConfig) => {
     setRState(next);
     setDirty(false);
+  };
+
+  const handleZonesChange = (zones: AwgZone[]) => {
+    setDirty(true);
+    setRState(prev => ({ ...prev, zones }));
   };
   const runRead: RoutingReadTask = async (work) => {
     if (saveInFlight.current || externalBusy) throw new Error("Дождитесь завершения текущей настройки.");
@@ -147,16 +166,6 @@ export default function RoutingPane({ st, reload, visible, onBusyChange, externa
     } catch (e) { toast((e as Error).message, "err"); } finally { saveInFlight.current = false; setBusy(false); onBusyChange(false); }
   };
 
-  const applyRouting = async () => {
-    if (r.mode === "off") return teardown();
-    if (!(await confirmDialog({
-      title: "Применить маршрутизацию?",
-      body: `Режим «${r.mode}». Правила будут сохранены и применены на роутере. Локальная сеть, приватные адреса и сам сервер VPN всегда в обход туннеля.`,
-      confirmLabel: "Применить",
-    }))) return;
-    await saveRules(cleanRouting(r, tunnelIDs), "Правила применены");
-  };
-
   const teardown = () => {
     const nextRouting = cleanRouting({ ...r, mode: "off" }, tunnelIDs);
     void saveRules(nextRouting, "Маршрутизация снята");
@@ -175,7 +184,45 @@ export default function RoutingPane({ st, reload, visible, onBusyChange, externa
           </div>
         )}
         {eng.update_available && <p className="mt-2 text-xs text-muted">Обновление добавляет поддержку AWG 3.1. Существующие профили AWG 2.0, WireGuard и WARP сохраняются.</p>}
+        <p className="mt-1 text-xs text-muted">Движок: встроенный amneziawg-go</p>
+        {eng.native?.detected && (
+          <p className="mt-1 text-xs text-muted">Нативный AWG прошивки: не используется — {eng.native.reason}</p>
+        )}
       </Card>
+      )}
+
+      {preflightLoading && (
+        <Card title="Проверка окружения" sub="проверка зависимостей для работы AmneziaWG">
+          <p className="text-xs text-muted">Загрузка…</p>
+        </Card>
+      )}
+
+      {!preflightLoading && preflightError && (
+        <Card title="Проверка окружения" sub="ошибка загрузки">
+          <p className="text-xs text-bad">Не удалось загрузить: {preflightError}</p>
+        </Card>
+      )}
+
+      {!preflightLoading && preflight && (
+        <Card title="Проверка окружения" sub={preflight.ok ? "все проверки пройдены" : "есть проблемы"}>
+          <div className="space-y-1">
+            {preflight.checks.map((check: PreflightCheck) => (
+              <div key={check.id} className="flex items-center gap-2 text-xs">
+                <span className={check.ok ? "text-ok" : "text-bad"}>{check.ok ? "✓" : "✗"}</span>
+                <span className="font-medium">{check.title}</span>
+                <span className="text-muted flex-1">{check.detail}</span>
+                {check.install === "awg-engine" && !check.ok && (
+                  <Button size="mini" variant="primary" onClick={install} disabled={blocked}>
+                    {busy ? "Установка…" : "Установить"}
+                  </Button>
+                )}
+                {!check.ok && check.install !== "awg-engine" && check.install && (
+                  <span className="text-xs text-muted">требуется: {check.install}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
 
       <Card title="Сплит-маршрутизация" sub="локальные правила на роутере, независимо от настроек подключений">
@@ -206,13 +253,8 @@ export default function RoutingPane({ st, reload, visible, onBusyChange, externa
         <div className="mt-2 flex flex-wrap items-center gap-2.5">
           {r.mode === "off" ? (
             <Button variant="primary" onClick={teardown} disabled={blocked}>Снять маршрутизацию</Button>
-          ) : active ? (
-            <Button variant="primary" onClick={() => { const nextRouting = cleanRouting(r, tunnelIDs); void saveRules(nextRouting, "Сохранено и применено"); }} disabled={blocked}>Сохранить и применить</Button>
           ) : (
-            <>
-              <Button onClick={() => { const nextRouting = cleanRouting(r, tunnelIDs); void saveRules(nextRouting, "Маршрутизация сохранена"); }} disabled={blocked}>Сохранить</Button>
-              <Button variant="primary" onClick={applyRouting} disabled={blocked}>Применить</Button>
-            </>
+            <Button variant="primary" onClick={() => { const nextRouting = cleanRouting(r, tunnelIDs); void saveRules(nextRouting, "Сохранено и применено"); }} disabled={blocked}>Сохранить и применить</Button>
           )}
           {busy && <span className="text-xs text-muted" role="status">Обрабатываем запрос…</span>}
           {!busy && dirty && <span className="text-xs text-warn">Есть несохранённые изменения</span>}
@@ -224,7 +266,7 @@ export default function RoutingPane({ st, reload, visible, onBusyChange, externa
       </Card>
 
       <Card title="Правила" sub="приоритет сверху вниз — первое совпадение определяет маршрут · применяются автоматически">
-        <RulesTable r={r} saveRouting={saveRules} saving={blocked} visible={visible} st={st} reload={reload} runRead={runRead} importRules={importRules} hasDraft={dirty} />
+        <RulesTable r={r} saving={blocked} visible={visible} st={st} reload={reload} runRead={runRead} importRules={importRules} hasDraft={dirty} onZonesChange={handleZonesChange} />
       </Card>
     </>
   );
