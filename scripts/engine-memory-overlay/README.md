@@ -1,11 +1,14 @@
 The router engine uses a Go build overlay over the pinned upstream checkout.
 Release and audit binaries must use the same `overlay.json`. The generator
 refuses unexpected upstream constants and never edits the checkout.
-Both builds record the `n2s_router_memory_v1` build tag. The panel reads that
+Both builds record the `n2s_router_memory_v2` build tag. The panel reads that
 marker from Go build information to offer this profile to users whose older
 engine has the same upstream version and security dependencies.
+The release scripts combine the memory profile with the UDP reply patch in
+`internal/services/awg/enginepatch`. The VPS installer uses the same UDP patch
+with the upstream batch size and the `n2s_reply_ip_v1` build marker.
 Build with Go 1.26.12 or a newer security-patched toolchain; Go 1.27 builds
-require at least 1.27.4. An older compiler still triggers the update indicator
+require at least 1.27.5. An older compiler still triggers the update indicator
 even when its engine includes the router memory marker.
 
 The batch is 64 packets, which is the minimum supported by the current Linux
@@ -28,7 +31,7 @@ Run the generator tests with `go test ./scripts/engine-memory-overlay`. After
 building, run upstream tests with
 `go test -overlay=<absolute overlay.json> -modfile=<absolute engine-deps.mod> -mod=readonly -skip '^TestAWGDevicePing$' ./device ./conn ./ipc ./ratelimiter ./replay`
 from `.engine-build/amneziawg-go`. The overlay manifest is generated at
-`.engine-build/router-memory/overlay.json`.
+`.engine-build/router-overlay/overlay.json`.
 The overlay includes isolated tests for staged-batch eviction, splitting a full
 64-segment GRO datagram, and the three readers' resident batch-buffer payload.
 

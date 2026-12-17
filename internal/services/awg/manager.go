@@ -525,13 +525,14 @@ func (m *Manager) Status(ctx context.Context) (Status, error) {
 	cred := m.cfg.Conn
 	iface := m.cfg.Interface
 	dial := m.dial
+	endpoints := m.clientEndpointCandidatesLocked()
 	byPub := map[string]Peer{}
 	for _, p := range m.cfg.Peers {
 		byPub[p.PublicKey] = p
 	}
 	m.mu.Unlock()
 
-	r, _, err := dial(ctx, cred)
+	r, err := dialStatus(ctx, dial, cred, endpoints)
 	if err != nil {
 		st.Error = redact(err.Error())
 		return st, err

@@ -35,7 +35,7 @@ jobs:
         run: |
           go test -race ./internal/tools/store ./internal/tools/backup
           go test -race ./internal/app -run 'Nfqws2|BackupRestore'
-          go test -race ./internal/services/awgroute -run 'Discover|Learned|Learning|RoutingHistory|TraceCache|TraceAppendObserves'
+          go test -race ./internal/services/awgroute -run 'Discover|Learned|Learning|RoutingHistory|TraceCache|TraceAppendObserves|DoubleTunnel|EndpointPool'
       - name: Test installation hooks
         run: |
           sh packaging/test-bypass-hooks.sh
@@ -101,7 +101,7 @@ jobs:
           cd .engine-build/amneziawg-go
           # Upstream's ranged-header ping test also times out with its original
           # toolchain/dependencies on Linux. Keep all other core tests enabled.
-          go test -overlay="$GITHUB_WORKSPACE/.engine-build/router-memory/overlay.json" -modfile="$GITHUB_WORKSPACE/internal/services/awg/engine-deps.mod" -mod=readonly -skip '^TestAWGDevicePing$' ./device ./conn ./ipc ./ratelimiter ./replay
+          go test -overlay="$GITHUB_WORKSPACE/.engine-build/router-overlay/overlay.json" -modfile="$GITHUB_WORKSPACE/internal/services/awg/engine-deps.mod" -mod=readonly -skip '^TestAWGDevicePing$' ./device ./conn ./ipc ./ratelimiter ./replay
       - name: Include upstream license
         run: cp .engine-build/amneziawg-go/LICENSE dist/AMNEZIAWG-LICENSE.txt
       - name: Upload engine artifacts

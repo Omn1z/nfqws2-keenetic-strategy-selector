@@ -28,6 +28,7 @@ func TestUserspaceProvisionCarriesReviewedDependencyLock(t *testing.T) {
 		"f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428",
 		`-modfile="$work/engine-deps.mod" -mod=readonly`,
 		`GOTOOLCHAIN=local CGO_ENABLED=0`,
+		`-tags=n2s_reply_ip_v1 -overlay="$overlay"`,
 		`engine_current "$work/amneziawg-go"`,
 	} {
 		if !strings.Contains(script, want) {
@@ -44,7 +45,7 @@ func TestUserspaceProvisionCarriesReviewedDependencyLock(t *testing.T) {
 	// Execute only the two embedded-lock heredocs in a fresh directory: this
 	// proves shell quoting preserves the exact bytes without network or install.
 	start := strings.Index(script, `  cat > "$work/engine-deps.mod"`)
-	end := strings.Index(script, `  (cd "$work/engine"`)
+	end := strings.Index(script, `  overlay=$(GOTOOLCHAIN=local`)
 	if start < 0 || end <= start {
 		t.Fatal("embedded dependency lock staging is missing")
 	}
@@ -55,7 +56,7 @@ func TestUserspaceProvisionCarriesReviewedDependencyLock(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("staging dependency locks: %v: %s", err, out)
 	}
-	for name, expected := range map[string]string{"engine-deps.mod": engineDependencyLock, "engine-deps.sum": engineDependencySums} {
+	for name, expected := range map[string]string{"engine-deps.mod": engineDependencyLock, "engine-deps.sum": engineDependencySums, "reply.go": replyOverlaySource} {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || !bytes.Equal(got, []byte(expected)) {
 			t.Fatalf("staged %s differs from embedded release lock: %v", name, err)
@@ -70,6 +71,7 @@ func TestUserspaceProvisionRebuildsEngineWithOldDependencies(t *testing.T) {
 	dep	golang.org/x/net	%s	h1:checksum
 	dep	golang.org/x/sys	%s	h1:checksum
 	build	vcs.revision=%s
+	build	-tags=n2s_reply_ip_v1
 `, engineDependencyVersion("go"), engineDependencyVersion("golang.org/x/crypto"),
 		engineDependencyVersion("golang.org/x/net"), engineDependencyVersion("golang.org/x/sys"), AWGGoRevision)
 	withCompiler := func(version string) string {
@@ -83,6 +85,7 @@ func TestUserspaceProvisionRebuildsEngineWithOldDependencies(t *testing.T) {
 		accepted bool
 	}{
 		{"current verified build", current, true},
+		{"missing multi-IP fix", strings.Replace(current, "-tags=n2s_reply_ip_v1", "-tags=other", 1), false},
 		{"same source old compiler", withCompiler("go1.26.8"), false},
 		{"same source vulnerable 1.26 compiler", withCompiler("go1.26.9"), false},
 		{"same source vulnerable 1.26.10 compiler", withCompiler("go1.26.10"), false},

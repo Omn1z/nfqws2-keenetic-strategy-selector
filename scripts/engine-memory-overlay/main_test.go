@@ -56,7 +56,7 @@ func TestPrepareLeavesPinnedCheckoutUnchanged(t *testing.T) {
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.Replace) != 4 {
+	if len(manifest.Replace) != 5 {
 		t.Fatalf("overlay covers %d source files", len(manifest.Replace))
 	}
 	patched, err := os.ReadFile(manifest.Replace[originalPath])

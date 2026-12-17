@@ -28,6 +28,7 @@ git -C "$WORK/amneziawg-go" checkout --detach "$AWG_GO_REF"
 # engine requires reviewing the lock too; changing the tag alone is unsafe.
 [ "$(git -C "$WORK/amneziawg-go" rev-parse HEAD)" = b5928efb6ca19f0153958460c3d141f04abc5c2e ] || { echo "unexpected upstream revision for dependency lock" >&2; exit 1; }
 OVERLAY="$(go run "$MEMORY_TOOL" -source "$WORK/amneziawg-go" -output "$WORK/router-memory")"
+OVERLAY="$(go run ./internal/services/awg/enginepatch -source "$WORK/amneziawg-go" -output "$WORK/router-overlay" -base "$OVERLAY")"
 
 build() { # name GOARCH GOARM GOMIPS
   name="$1"
@@ -38,13 +39,13 @@ build() { # name GOARCH GOARM GOMIPS
     if [ -n "$3" ]; then export GOARM="$3"; else unset GOARM; fi
     if [ -n "$4" ]; then export GOMIPS="$4"; else unset GOMIPS; fi
     # The memory overlay keeps upstream files untouched; forbid implicit dependency changes.
-    go build -tags=n2s_router_memory_v1 -overlay="$OVERLAY" -modfile="$MODFILE" -mod=readonly -trimpath -ldflags "-s -w" -o "$stage/amneziawg-go" .
+    go build -tags=n2s_router_memory_v2 -overlay="$OVERLAY" -modfile="$MODFILE" -mod=readonly -trimpath -ldflags "-s -w" -o "$stage/amneziawg-go" .
     if [ -n "${GOVULNCHECK:-}" ]; then
       audit="$WORK/audit-$name/amneziawg-go"
       mkdir -p "$(dirname "$audit")"
       # Stripped binaries force govulncheck to assume every package of each
       # linked module is present. Retain symbols for an accurate binary scan.
-      go build -tags=n2s_router_memory_v1 -overlay="$OVERLAY" -modfile="$MODFILE" -mod=readonly -trimpath -ldflags "-w" -o "$audit" .
+      go build -tags=n2s_router_memory_v2 -overlay="$OVERLAY" -modfile="$MODFILE" -mod=readonly -trimpath -ldflags "-w" -o "$audit" .
       "$GOVULNCHECK" -mode=binary "$audit"
     fi
   )

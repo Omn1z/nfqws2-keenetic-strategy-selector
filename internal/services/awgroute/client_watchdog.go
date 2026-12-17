@@ -165,6 +165,11 @@ func (svc *Service) recordClientAttempt(am *awg.Manager, err error) {
 	r := svc.clients.states[am]
 	r.attemptedWithSettings(time.Now(), err, settings)
 	svc.clients.states[am] = r
+	// A marked socket has a separate path to the same endpoints. Do not
+	// overwrite the WAN cursor or charge a nested attempt to the direct pool.
+	if svc.clients.doubleTunnels[am].outer != nil {
+		return
+	}
 	endpoint := svc.endpointPoolLocked(am, pool)
 	endpoint.started = true
 	if index := endpointChoice(pool, am.RuntimeClientStatus().Endpoint); index >= 0 {
@@ -366,7 +371,8 @@ func (svc *Service) checkClient(srv *managedServer) {
 	case clientProbeData:
 		svc.checkStalledClientData(am, driver, observed)
 	case clientReconnect:
-		if svc.reconnectDoubleTunnel(am, driver) {
+		repairOnly := observed.StatusUnavailable || st.Running && !observed.Running
+		if svc.reconnectDoubleTunnel(am, driver, repairOnly) {
 			return
 		}
 		iface := clientIfaceName(am.RuntimeClientStatus().ClientIface)
@@ -374,7 +380,7 @@ func (svc *Service) checkClient(srv *managedServer) {
 		if err := svc.clientOpContext().Err(); err != nil {
 			return
 		}
-		rotateEndpoint := !observed.StatusUnavailable && (!st.Running || observed.Running) && (observed.Running || r.Attempts > 0)
+		rotateEndpoint := !repairOnly && (observed.Running || r.Attempts > 0)
 		rollbackEndpoint := svc.prepareClientEndpointAttempt(am, rotateEndpoint)
 		if svc.clientOpContext().Err() != nil {
 			rollbackEndpoint()

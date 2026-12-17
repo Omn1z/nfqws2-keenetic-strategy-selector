@@ -18,6 +18,9 @@ var deviceMemoryTests string
 //go:embed testdata/conn_memory_tests.go.txt
 var connMemoryTests string
 
+//go:embed testdata/reply_linux_test.go.txt
+var replyTests string
+
 type replacement struct{ old, new string }
 
 type sourcePatch struct {
@@ -101,6 +104,11 @@ func prepare(sourceDir, outputDir string) (string, error) {
 		}
 		manifest.Replace[originalTests] = patchedTests
 	}
+	replyFile := filepath.Join(outputDir, "conn", "reply_linux_test.go")
+	if err := os.WriteFile(replyFile, []byte(replyTests), 0644); err != nil {
+		return "", err
+	}
+	manifest.Replace[filepath.Join(sourceDir, "conn", "reply_linux_test.go")] = replyFile
 	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return "", err

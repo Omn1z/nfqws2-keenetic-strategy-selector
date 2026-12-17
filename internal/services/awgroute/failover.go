@@ -325,10 +325,10 @@ func (p *failoverPlanner) check(primary *managedServer) {
 	}
 	doubleEligible := outer != nil && (nested || p.exhausted(am))
 	reserves := p.demandReserves(primary, nested || doubleEligible || directFailed && p.svc.endpointPoolAllowsFallback(am))
-	if doubleEligible && !reserves.connected && (nested || !reserves.pending) {
+	if doubleEligible && !reserves.connected && (nested || !reserves.pending) && !p.now.Before(current.directUntil) {
 		p.demandDouble(outer, st, &current)
 	}
-	if current.wanted != nil || current.outer != nil {
+	if current.wanted != nil || current.outer != nil || p.now.Before(current.directUntil) {
 		p.double[am] = current
 	}
 }
@@ -336,8 +336,11 @@ func (p *failoverPlanner) check(primary *managedServer) {
 func (p *failoverPlanner) planEarlyDouble(primary, outer *managedServer, st *ClientStatus, current *doubleTunnelState, ready bool) {
 	if current.trialStarted.IsZero() {
 		current.trialStarted = p.now
+		// A panel restart may find a standby already carrying traffic. Keep
+		// that authenticated route while trying the nested endpoints.
+		current.ordinaryAllowed = p.demandReserves(primary, false).connected
 	}
-	// The outer and inner each get one handshake window. A failed local
+	// Give the outer and inner one handshake window each. A failed local
 	// start or a proven path outage can advance to ordinary reserves sooner.
 	nestedFailed := st != nil && st.transportMarked && st.pathUnavailable || current.outer != nil && current.err != "" && !current.next.IsZero()
 	current.ordinaryAllowed = current.ordinaryAllowed || p.doubleTrialElapsed(*current) || nestedFailed ||
@@ -346,9 +349,17 @@ func (p *failoverPlanner) planEarlyDouble(primary, outer *managedServer, st *Cli
 	if current.ordinaryAllowed && (!ready || current.mode == awg.DoubleTunnelAutomatic) {
 		reserves = p.demandReserves(primary, true)
 	}
-	if current.mode == awg.DoubleTunnelAutomatic && reserves.connectionConnected {
+	// In automatic mode an authenticated ordinary reserve carries traffic.
+	// It must not cancel an unverified inner attempt or prevent recovery
+	// on alternate server IPs. Yield once we have a verified nested path.
+	if current.mode == awg.DoubleTunnelAutomatic && reserves.connectionConnected && ready {
+		current.yielded = true
 		return
 	}
+	if current.yielded && reserves.connectionConnected {
+		return
+	}
+	current.yielded = false
 	if !p.now.Before(current.directUntil) {
 		p.demandDouble(outer, st, current)
 	}

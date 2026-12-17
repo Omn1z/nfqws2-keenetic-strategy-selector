@@ -22,6 +22,9 @@ if ($LASTEXITCODE) { throw 'engine checkout failed' }
 if ((git -C $engineSource rev-parse HEAD) -ne 'b5928efb6ca19f0153958460c3d141f04abc5c2e') { throw 'unexpected upstream revision for dependency lock' }
 $memoryOverlay = & $Go run $memoryTool -source $engineSource -output (Join-Path $engineWork 'router-memory')
 if ($LASTEXITCODE) { throw 'engine memory overlay generation failed' }
+$replyTool = Join-Path $projectRoot 'internal/services/awg/enginepatch/main.go'
+$memoryOverlay = & $Go run $replyTool -source $engineSource -output (Join-Path $engineWork 'router-overlay') -base $memoryOverlay
+if ($LASTEXITCODE) { throw 'engine UDP reply overlay generation failed' }
 
 $savedEnv = @{}
 foreach ($key in @('GOOS','GOARCH','CGO_ENABLED','GOARM','GOMIPS')) { $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key,'Process') }
@@ -35,7 +38,7 @@ try {
         $stage = Join-Path $engineWork "stage-$arch"
         New-Item -ItemType Directory -Force -Path $stage | Out-Null
         # The memory overlay keeps upstream files untouched; forbid implicit dependency changes.
-        & $Go build '-tags=n2s_router_memory_v1' "-overlay=$memoryOverlay" "-modfile=$moduleFile" '-mod=readonly' -trimpath -ldflags '-s -w' -o (Join-Path $stage 'amneziawg-go') .
+        & $Go build '-tags=n2s_router_memory_v2' "-overlay=$memoryOverlay" "-modfile=$moduleFile" '-mod=readonly' -trimpath -ldflags '-s -w' -o (Join-Path $stage 'amneziawg-go') .
         if ($LASTEXITCODE) { throw "engine build $arch failed" }
         if ($env:GOVULNCHECK) {
             $auditDir = Join-Path $engineWork "audit-$arch"
@@ -43,7 +46,7 @@ try {
             $auditBinary = Join-Path $auditDir 'amneziawg-go'
             # Stripped binaries make govulncheck assume every package in each
             # linked module is present. Keep symbols for accurate scanning.
-            & $Go build '-tags=n2s_router_memory_v1' "-overlay=$memoryOverlay" "-modfile=$moduleFile" '-mod=readonly' -trimpath -ldflags '-w' -o $auditBinary .
+            & $Go build '-tags=n2s_router_memory_v2' "-overlay=$memoryOverlay" "-modfile=$moduleFile" '-mod=readonly' -trimpath -ldflags '-w' -o $auditBinary .
             if ($LASTEXITCODE) { throw "engine audit build $arch failed" }
             & $env:GOVULNCHECK '-mode=binary' $auditBinary
             if ($LASTEXITCODE) { throw "engine vulnerability scan $arch failed" }

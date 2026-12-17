@@ -18,7 +18,7 @@ import (
 // Use the Go module/version embedded in the executable instead.
 const AWGEngineVersion = "v3.1.20260828"
 const awgEngineRevision = "b5928efb6ca19f0153958460c3d141f04abc5c2e"
-const awgEngineRouterMemoryTag = "n2s_router_memory_v1"
+const awgEngineRouterMemoryTag = "n2s_router_memory_v2"
 
 var engineInfoCache struct {
 	sync.Mutex

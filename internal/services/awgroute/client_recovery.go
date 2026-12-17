@@ -76,7 +76,9 @@ func (r *clientRecovery) observeWithSettings(st ClientStatus, now time.Time, set
 	sending := r.Seen && sameGeneration && st.TxBytes > r.TX
 	r.Seen, r.RX, r.TX, r.Handshake = true, st.RxBytes, st.TxBytes, st.LastHandshake
 	fresh := st.LastHandshake > 0 && now.Unix()-st.LastHandshake >= 0 && now.Unix()-st.LastHandshake < int64(clientStaleAfter/time.Second)
-	if st.Running && (progress || fresh && !r.pathUnavailable) {
+	// An inner handshake may succeed even when no data can cross the outer
+	// tunnel. Keep the retry deadline until the marked path passes HTTPS.
+	if st.Running && (!st.transportMarked || st.transportVerified) && (progress || fresh && !r.pathUnavailable) {
 		healthyAt := r.HealthyAt
 		if fresh && time.Unix(st.LastHandshake, 0).After(healthyAt) {
 			healthyAt = time.Unix(st.LastHandshake, 0)
@@ -105,7 +107,7 @@ func (r *clientRecovery) observeWithSettings(st ClientStatus, now time.Time, set
 	if now.Before(r.VerifyUntil) {
 		return clientWait
 	}
-	if !r.pathUnavailable && !r.HealthyAt.IsZero() && now.Sub(r.HealthyAt) < clientStaleAfter {
+	if (!st.transportMarked || st.transportVerified) && !r.pathUnavailable && !r.HealthyAt.IsZero() && now.Sub(r.HealthyAt) < clientStaleAfter {
 		return r.observeTrafficStall(now, sending)
 	}
 	if r.Attempts > 0 {

@@ -260,6 +260,9 @@ func userspaceEngineMetadataCheckScript() string {
 //go:embed userspace-install.sh
 var userspaceInstallScriptTemplate string
 
+//go:embed enginepatch/main.go
+var replyOverlaySource string
+
 func userspaceInstallScript() string {
 	return strings.NewReplacer(
 		"@TOOLS_VERSION@", AWGToolsVersion,
@@ -267,6 +270,7 @@ func userspaceInstallScript() string {
 		"@ENGINE_VERSION@", AWGGoVersion,
 		"@ENGINE_REV@", AWGGoRevision,
 		"@DEPS_MOD@", engineDependencyLock,
+		"@REPLY_OVERLAY@", replyOverlaySource,
 		"@DEPS_SUM@", engineDependencySums,
 		"@METADATA_CHECK@", userspaceEngineMetadataCheckScript(),
 		"@GO_VERSION@", engineDependencyVersion("go"),

@@ -14,6 +14,7 @@ type doubleTunnelState struct {
 	trialStarted    time.Time
 	directUntil     time.Time
 	ordinaryAllowed bool
+	yielded         bool // verified nested path superseded by an ordinary reserve
 
 	wanted      *awg.Manager
 	outer       *awg.Manager
@@ -159,6 +160,9 @@ func (svc *Service) checkDoubleTunnel(am *awg.Manager, driver clientDriver, st *
 				return false
 			}
 			svc.verifyDoubleTunnel(am, driver, st, current, now)
+			// A successful probe may have completed at the retry deadline.
+			// The watchdog must see that result in this very observation.
+			svc.doubleTunnelHealth(am, st)
 			return false
 		}
 	}
@@ -173,10 +177,13 @@ func (svc *Service) checkDoubleTunnel(am *awg.Manager, driver clientDriver, st *
 		svc.saveDoubleTunnelState(am, current)
 		return waitingFirst
 	}
-	if !st.transportMarked && current.outer == outer && now.Before(current.next) {
-		return true
+	if !st.transportMarked && current.outer == outer && !current.next.IsZero() {
+		if now.Before(current.next) {
+			return true
+		}
+		return svc.reconnectDoubleTunnel(am, driver, false)
 	}
-	return svc.restartDoubleTunnel(am, driver, outer)
+	return svc.restartDoubleTunnel(am, driver, outer, 0)
 }
 
 func (svc *Service) repairDoubleTunnel(am *awg.Manager, driver clientDriver, outerStatus *ClientStatus, current *doubleTunnelState, now time.Time) bool {
@@ -203,7 +210,7 @@ func (svc *Service) repairDoubleTunnel(am *awg.Manager, driver clientDriver, out
 func (svc *Service) saveDoubleTunnelState(am *awg.Manager, state doubleTunnelState) {
 	svc.clients.mu.Lock()
 	defer svc.clients.mu.Unlock()
-	if state.wanted == nil && state.outer == nil && state.trialStarted.IsZero() && state.mode != awg.DoubleTunnelPermanent {
+	if state.wanted == nil && state.outer == nil && state.trialStarted.IsZero() && state.directUntil.IsZero() && state.mode != awg.DoubleTunnelPermanent {
 		delete(svc.clients.doubleTunnels, am)
 		return
 	}
@@ -217,51 +224,79 @@ func (s doubleTunnelState) withTransport(outer *awg.Manager) doubleTunnelState {
 	return doubleTunnelState{
 		configured: s.configured, mode: s.mode, trialStarted: s.trialStarted,
 		directUntil: s.directUntil, ordinaryAllowed: s.ordinaryAllowed,
-		wanted: s.wanted, outer: outer,
+		yielded: s.yielded,
+		wanted:  s.wanted, outer: outer,
 	}
 }
 
-func (svc *Service) reconnectDoubleTunnel(am *awg.Manager, driver clientDriver) bool {
+func (svc *Service) reconnectDoubleTunnel(am *awg.Manager, driver clientDriver, sameEndpoint bool) bool {
 	outer := svc.doubleTunnelOuter(am)
-	if am.ClientDoubleTunnelMode() == awg.DoubleTunnelPermanent {
-		if outer != nil {
-			svc.restartDoubleTunnel(am, driver, outer)
-		}
-		return true
+	permanent := am.ClientDoubleTunnelMode() == awg.DoubleTunnelPermanent
+	if outer == nil {
+		return permanent
 	}
-	return outer != nil && svc.restartDoubleTunnel(am, driver, nil)
+	// Every configured IP can have different reachability through the outer.
+	// WAN ping hints say nothing about this path. Try the nested pool in
+	// configured order, keeping permanent mode strictly on its marked socket.
+	pool := am.ClientEndpointCandidates()
+	next := endpointChoice(pool, am.RuntimeClientStatus().Endpoint)
+	if !sameEndpoint {
+		next++
+	}
+	if next >= len(pool) && !permanent {
+		return svc.restartDoubleTunnel(am, driver, nil, 0)
+	}
+	if next < 0 || next >= len(pool) {
+		next = 0
+	}
+	return svc.restartDoubleTunnel(am, driver, outer, next)
 }
 
-func (svc *Service) restartDoubleTunnel(am *awg.Manager, driver clientDriver, outer *awg.Manager) bool {
+func (svc *Service) restartDoubleTunnel(am *awg.Manager, driver clientDriver, outer *awg.Manager, index int) bool {
 	ctx := svc.clientOpContext()
 	if ctx.Err() != nil {
 		return true
 	}
 	svc.clients.mu.Lock()
-	state := svc.clients.doubleTunnels[am].withTransport(outer)
+	previous := svc.clients.doubleTunnels[am]
+	state := previous.withTransport(outer)
 	svc.clients.mu.Unlock()
 	// Both paths use this profile's existing peer. Recreate one local daemon
 	// so its transport mark and any negotiated handshake belong to one path.
+	pool := am.ClientEndpointCandidates()
+	oldIndex := endpointChoice(pool, am.RuntimeClientStatus().Endpoint)
+	var rollback func()
 	if outer != nil {
-		am.SelectClientEndpoint(0)
+		am.SelectClientEndpoint(index)
 	} else {
-		svc.forgetClientRecovery(am)
-		if state.prioritizesDouble() {
-			state.ordinaryAllowed = true
-			state.directUntil = time.Now().Add(svc.currentRecoverySettings().handshakeTimeout())
-		}
+		rollback = svc.prepareClientEndpointAttempt(am, true)
+		state.ordinaryAllowed = true
 	}
 	state.wanted = outer
 	svc.saveDoubleTunnelState(am, state)
-	err := recoverWithExistingPeer(driver, am)
+	err := ctx.Err()
+	if err == nil {
+		err = recoverWithExistingPeer(driver, am)
+	}
 	if ctx.Err() != nil {
+		if rollback != nil {
+			rollback()
+		}
+		am.SelectClientEndpoint(oldIndex)
+		svc.saveDoubleTunnelState(am, previous)
 		return true
 	}
 	svc.recordClientAttempt(am, err)
 	svc.route.tunnelUpAt.Store(0)
+	if outer == nil {
+		// Start the direct verification window after interface creation. A
+		// slow restart must not consume the time allotted to the handshake.
+		state.directUntil = time.Now().Add(svc.currentRecoverySettings().handshakeTimeout())
+		svc.saveDoubleTunnelState(am, state)
+	}
 	if err != nil {
 		state.err = err.Error()
-		state.next = time.Now().Add(clientProbeGrace)
+		state.next = time.Now().Add(svc.currentRecoverySettings().handshakeTimeout())
 		svc.saveDoubleTunnelState(am, state)
 		logbuf.Append("awg2", "warn", "двойной туннель: "+err.Error())
 	}

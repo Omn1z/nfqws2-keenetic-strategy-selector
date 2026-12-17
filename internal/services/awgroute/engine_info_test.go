@@ -93,6 +93,7 @@ func TestEngineBuildInfoOffersRouterMemoryRebuild(t *testing.T) {
 	}{
 		{"1.8.4 security build without router profile", "", true},
 		{"different router profile", "n2s_router_memory_v0", true},
+		{"previous profile without reply fix", "n2s_router_memory_v1", true},
 		{"marker prefix is insufficient", awgEngineRouterMemoryTag + "_other", true},
 		{"current router profile", awgEngineRouterMemoryTag, false},
 		{"additional comma-separated tags", "custom," + awgEngineRouterMemoryTag + ",debug", false},

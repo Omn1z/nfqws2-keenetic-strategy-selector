@@ -1,0 +1,88 @@
+//go:build linux && !android
+
+package conn
+
+import (
+	"net"
+	"testing"
+	"time"
+
+	"golang.org/x/net/ipv6"
+)
+
+func TestReplyPacketInfoSurvivesSplit(t *testing.T) {
+	msgs := make([]ipv6.Message, 4)
+	for i := range msgs {
+		msgs[i].Buffers = [][]byte{make([]byte, 16)}
+		msgs[i].OOB = make([]byte, 16)
+	}
+	msgs[2].N, msgs[2].NN = 6, 2
+	msgs[2].OOB[0], msgs[2].OOB[1] = 7, 9
+	msgs[3].N = 1
+	n, err := splitCoalescedMessages(msgs, 2, func(b []byte) (int, error) {
+		if len(b) == 0 {
+			return 0, nil
+		}
+		return 2, nil
+	})
+	if err != nil || n != 4 {
+		t.Fatalf("split returned %d, %v", n, err)
+	}
+	for i := 0; i < 3; i++ {
+		if msgs[i].NN != 2 || msgs[i].OOB[0] != 7 || msgs[i].OOB[1] != 9 {
+			t.Fatalf("segment %d lost control data", i)
+		}
+		msgs[i].OOB[0] = 0
+	}
+	if msgs[3].NN != 0 {
+		t.Fatal("leaked previous packet info")
+	}
+}
+
+func TestReplyFromRequestedIPv4(t *testing.T) {
+	b := NewStdNetBind().(*StdNetBind)
+	_, port, err := b.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	deadline := time.Now().Add(4 * time.Second)
+	if err = client.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.ipv4.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	// Force the GRO read path even on kernels without receive offloading.
+	read := b.makeReceiveIPv4(b.ipv4PC, b.ipv4, true)
+	bufs := make([][]byte, IdealBatchSize)
+	for i := range bufs {
+		bufs[i] = make([]byte, 64)
+	}
+	sizes := make([]int, IdealBatchSize)
+	eps := make([]Endpoint, IdealBatchSize)
+	for _, suffix := range []byte{2, 3, 2} {
+		dst := &net.UDPAddr{IP: net.IPv4(127, 0, 0, suffix), Port: int(port)}
+		if _, err = client.WriteToUDP([]byte("ping"), dst); err != nil {
+			t.Fatal(err)
+		}
+		if n, e := read(bufs, sizes, eps); e != nil || n != 1 {
+			t.Fatalf("receive %d: %v", n, e)
+		}
+		if err = b.Send([][]byte{[]byte("pong")}, eps[0]); err != nil {
+			t.Fatal(err)
+		}
+		_, from, e := client.ReadFromUDP(make([]byte, 8))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !from.IP.Equal(dst.IP) {
+			t.Fatalf("request to %v replied from %v", dst, from)
+		}
+	}
+}

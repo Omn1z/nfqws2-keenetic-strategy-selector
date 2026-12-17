@@ -34,7 +34,10 @@ if ! engine_current /usr/bin/amneziawg-go; then
 @DEPS_MOD@NFQWS_AWG_MOD
   cat > "$work/engine-deps.sum" <<'NFQWS_AWG_SUM'
 @DEPS_SUM@NFQWS_AWG_SUM
-  (cd "$work/engine" && GOTOOLCHAIN=local CGO_ENABLED=0 "$runtime/bin/go" build -modfile="$work/engine-deps.mod" -mod=readonly -buildvcs=true -trimpath -ldflags '-s -w' -o "$work/amneziawg-go" .)
+  cat > "$work/reply.go" <<'NFQWS_REPLY_OVERLAY'
+@REPLY_OVERLAY@NFQWS_REPLY_OVERLAY
+  overlay=$(GOTOOLCHAIN=local "$runtime/bin/go" run "$work/reply.go" -source "$work/engine" -output "$work/reply-overlay")
+  (cd "$work/engine" && GOTOOLCHAIN=local CGO_ENABLED=0 "$runtime/bin/go" build -tags=n2s_reply_ip_v1 -overlay="$overlay" -modfile="$work/engine-deps.mod" -mod=readonly -buildvcs=true -trimpath -ldflags '-s -w' -o "$work/amneziawg-go" .)
   engine_current "$work/amneziawg-go"
   install -m755 "$work/amneziawg-go" /usr/bin/amneziawg-go
 fi

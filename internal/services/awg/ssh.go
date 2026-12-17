@@ -3,6 +3,7 @@ package awg
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -18,6 +19,49 @@ import (
 // the production implementation of the runner seam used by the provisioner.
 type Client struct {
 	cli *ssh.Client
+}
+
+// Only the read-only status check may use a secondary server IP. It must
+// be the same pinned SSH host, with the original management port. Do not
+// redirect a separate management host or retry authentication failures.
+func dialStatus(ctx context.Context, dial Dialer, cred Credentials, endpoints []string) (runner, error) {
+	hosts := []string{cred.Host}
+	if len(endpoints) > 1 && strings.TrimSpace(cred.KnownKey) != "" {
+		primary, _, err := net.SplitHostPort(endpoints[0])
+		if err == nil && strings.EqualFold(primary, cred.Host) {
+			seen := map[string]bool{primary: true}
+			for _, ep := range endpoints[1:] {
+				ip, _, err := net.SplitHostPort(ep)
+				if err == nil && net.ParseIP(ip) != nil && !seen[ip] {
+					hosts = append(hosts, ip)
+					seen[ip] = true
+				}
+			}
+		}
+	}
+	var last error
+	for i, host := range hosts {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		cred.Host = host
+		timeout := 15 * time.Second
+		if i+1 < len(hosts) {
+			timeout = 4 * time.Second
+		}
+		attempt, cancel := context.WithTimeout(ctx, timeout)
+		r, _, err := dial(attempt, cred)
+		cancel()
+		if err == nil {
+			return r, nil
+		}
+		var op *net.OpError
+		if !errors.As(err, &op) || op.Op != "dial" {
+			return nil, err
+		}
+		last = err
+	}
+	return nil, last
 }
 
 // Dial connects with the given credentials, performing host-key TOFU: if

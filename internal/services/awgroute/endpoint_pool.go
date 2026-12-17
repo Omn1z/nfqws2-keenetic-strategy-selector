@@ -100,7 +100,7 @@ func (svc *Service) endpointPoolLocked(am *awg.Manager, pool []string) clientEnd
 	signature := strings.Join(pool, "\x00")
 	if state.signature != signature {
 		state = clientEndpointPool{signature: signature}
-		if index := endpointChoice(pool, am.RuntimeClientStatus().Endpoint); index >= 0 {
+		if index := endpointChoice(pool, am.RuntimeClientStatus().Endpoint); index >= 0 && svc.clients.doubleTunnels[am].outer == nil {
 			state.index = index
 		}
 	}
@@ -111,6 +111,15 @@ func (svc *Service) endpointPoolLocked(am *awg.Manager, pool []string) clientEnd
 // configured canonical candidate (same port), without touching its peer/UAPI.
 func (svc *Service) observeClientEndpoint(am *awg.Manager, st *ClientStatus) {
 	pool := am.ClientEndpointCandidates()
+	if st != nil && st.transportMarked {
+		// Inherit a running nested backup without treating it as a WAN attempt.
+		if st.Running && !st.StatusUnavailable {
+			if index := svc.liveEndpointChoice(pool, st.Endpoint); index >= 0 {
+				am.SelectClientEndpoint(index)
+			}
+		}
+		return
+	}
 	svc.clients.mu.Lock()
 	state := svc.endpointPoolLocked(am, pool)
 	if !state.observed {
