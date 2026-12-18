@@ -101,12 +101,29 @@ ipset() {
 iptables() {
   printf 'iptables %s\n' "$*" >> "$TESTROOT/calls"
   case "$4" in
-    -S|-L) [ "$MODE" != missing-parent ] ;;
+    -S)
+      [ "$MODE" != missing-parent ] || return 1
+      [ "$5" = nfqws_post ] || return 0
+      mark='-A nfqws_post -m owner --uid-owner 31234 -j MARK --set-xmark 0x40000000/0x40000000'
+      jump='-A nfqws_post -j nfqws2_bypass'
+      case "$MODE" in
+        voice-old|voice-reject) printf '%s\n' "$jump" "$mark" ;;
+        voice-current) printf '%s\n' "$mark" "$jump" ;;
+        voice-fresh) printf '%s\n' "$mark" ;;
+        voice-other) printf '%s\n' "$jump" '-A nfqws_post -m owner --uid-owner 42 -j MARK --or-mark 0x10000' ;;
+        voice-custom) printf '%s\n' "$jump" '-A nfqws_post -j RETURN' "$mark" ;;
+      esac
+      return 0 ;;
+    -L) [ "$MODE" != missing-parent ] ;;
     -N) : > "$TESTROOT/probe" ;;
     -F) case "$5" in n2s_nfqb_[0-9]*) : ;; *) return 98 ;; esac ;;
     -X) rm -f "$TESTROOT/probe" ;;
     -A) case "$5" in n2s_nfqb_[0-9]*) [ "$MODE" != no-kernel-match ] ;; *) return 98 ;; esac ;;
-    -C) if [ "$5" = FORWARD ]; then [ "$MODE" = after-nat ]; else [ "$MODE" != missing-jumps ]; fi ;;
+    -C) if [ "$5" = FORWARD ]; then
+          case "$MODE" in after-nat|voice-*) return 0 ;; *) return 1 ;; esac
+        else
+          [ "$MODE" != missing-jumps ] && [ "$MODE" != voice-fresh ]
+        fi ;;
     *) echo "unexpected mock iptables: $*" >&2; return 97 ;;
   esac
 }
@@ -115,7 +132,7 @@ iptables_restore() {
   printf 'restore %s\n' "$*" >> "$TESTROOT/calls"
   cat > "$TESTROOT/pending"
   if [ "$MODE" = term-commit ]; then kill -TERM "$$"; return 1; fi
-  [ "$MODE" != fail-commit ] || return 1
+  [ "$MODE" != fail-commit ] && [ "$MODE" != voice-reject ] || return 1
   cp "$TESTROOT/pending" "$TESTROOT/chain"
   if [ "$MODE" = term-after-commit ]; then kill -TERM "$$"; fi
 }

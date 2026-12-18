@@ -30,6 +30,7 @@ func TestInspectNfqws2StallRequiresMainQueueAndBlockedRawsend(t *testing.T) {
 				fields[i] = "0"
 			}
 			fields[0] = "S"
+			fields[11], fields[12] = "33", "7"
 			fields[19] = "123456"
 			files := map[string]string{
 				nfqws2ServicePIDPath(conf):                                 "1234\n",
@@ -50,8 +51,8 @@ func TestInspectNfqws2StallRequiresMainQueueAndBlockedRawsend(t *testing.T) {
 			if (got.pid != "") != tc.want {
 				t.Fatalf("got %+v, want stalled=%v", got, tc.want)
 			}
-			if tc.want && got.started != "123456" {
-				t.Fatalf("process reuse guard missing: %+v", got)
+			if tc.want && (got.started != "123456" || got.userTicks != "33" || got.systemTicks != "7") {
+				t.Fatalf("missing process identity or progress counters: %+v", got)
 			}
 		})
 	}

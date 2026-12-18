@@ -66,5 +66,6 @@ func inspectNfqws2Stall(conf, procRoot string, queue int) nfqws2StallIdentity {
 	if len(fields) < 20 {
 		return nfqws2StallIdentity{}
 	}
-	return nfqws2StallIdentity{pid: pidText, started: fields[19]}
+	// fields starts at field 3 (state) in /proc/pid/stat.
+	return nfqws2StallIdentity{pid: pidText, started: fields[19], userTicks: fields[11], systemTicks: fields[12]}
 }

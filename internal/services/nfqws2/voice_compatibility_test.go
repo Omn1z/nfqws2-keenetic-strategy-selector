@@ -113,3 +113,42 @@ func TestVoiceCompatibilityBypassesQueueAndPreservesOtherTraffic(t *testing.T) {
 		})
 	}
 }
+
+func TestVoiceCompatibilityPreservesRawSocketMarkBeforeBypass(t *testing.T) {
+	const remove = "-D nfqws_post -j nfqws2_bypass\n"
+	const insert = "-I nfqws_post 2 -j nfqws2_bypass\n"
+	for _, tc := range []struct {
+		name, family, mode, conf, change string
+	}{
+		{"fresh", "iptables", "voice-fresh", "", insert + "-I nfqws_pre 1 -j nfqws2_bypass\n"},
+		{"upgrade", "iptables", "voice-old", "", remove + insert},
+		{"refresh", "iptables", "voice-current", "", ""},
+		{"disabled", "iptables", "voice-old", "N2S_DISCORD_UDP_BYPASS=0\n", ""},
+		{"different mark", "iptables", "voice-other", "", ""},
+		{"custom ordering", "iptables", "voice-custom", "", ""},
+		{"ipv6 unchanged", "ip6tables", "voice-old", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := runMockBypass(t, tc.family, tc.mode, "", "", "", tc.conf)
+			if r.err != nil {
+				t.Fatalf("%v: %s", r.err, r.output)
+			}
+			var changes string
+			for _, line := range strings.Split(r.read(t, "chain"), "\n") {
+				if strings.HasPrefix(line, "-I ") || strings.HasPrefix(line, "-D ") {
+					changes += line + "\n"
+				}
+			}
+			if changes != tc.change {
+				t.Fatalf("parent changes: got %q, want %q", changes, tc.change)
+			}
+		})
+	}
+	t.Run("restore failure rolls back", func(t *testing.T) {
+		r := runMockBypass(t, "iptables", "voice-reject", "192.0.2.1\n", "")
+		if r.err == nil || !strings.Contains(r.read(t, "pending"), remove+insert) ||
+			r.read(t, "chain") != "original firewall\n" || r.read(t, "n2s_nfqb4") != "198.51.100.9\n" {
+			t.Fatalf("failed migration did not preserve the old policy: %v %s", r.err, r.output)
+		}
+	})
+}

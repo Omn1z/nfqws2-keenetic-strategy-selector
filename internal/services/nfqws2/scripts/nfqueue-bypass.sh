@@ -194,12 +194,32 @@ if [ "$use_sets" = 1 ]; then
 else
   cat "$work/linear" >> "$work/restore" || exit 1
 fi
-# Preserve existing jumps during refresh. New jumps commit with the chain,
-# including after upstream recreates its chains during a firewall rebuild.
+# New Keenetic packages clear the processed bit in OUTPUT, then restore it
+# for the raw socket owner at the head of nfqws_post. ACCEPT before that
+# rule skips the mark required by UDP MASQUERADE. Keep the vendor rule
+# intact and migrate only our own adjacent jump, in the same transaction.
+post_layout=
+if [ "$CMD" = iptables ] && [ -s "$work/voice" ]; then
+  post_rules=$($CMD -w -t "$TABLE" -S "$POST") || exit 1
+  post_layout=$(printf '%s\n' "$post_rules" | awk -v post="$POST" -v bypass="$BYPASS" '
+    $1 == "-A" && $2 == post {
+      if (++n == 1 && $0 == "-A " post " -j " bypass) { move=1; next }
+      if (NF == 10 && $3 == "-m" && $4 == "owner" && $5 == "--uid-owner" &&
+          $6 ~ /^[1-9][0-9]*$/ && $7 == "-j" && $8 == "MARK" &&
+          (($9 == "--set-xmark" && $10 == "0x40000000/0x40000000") ||
+           ($9 == "--or-mark" && $10 == "0x40000000"))) print (move ? "move" : "after")
+      exit
+    }') || exit 1
+fi
 for parent in "$POST" "$PRE"; do
-  if ! $CMD -w -t "$TABLE" -C "$parent" -j "$BYPASS" 2>/dev/null; then
-    printf '%s\n' "-I $parent 1 -j $BYPASS" >> "$work/restore"
+  pos=1
+  if [ "$parent" = "$POST" ] && [ -n "$post_layout" ]; then pos=2; fi
+  if [ "$parent" = "$POST" ] && [ "$post_layout" = move ]; then
+    printf '%s\n' "-D $parent -j $BYPASS" >> "$work/restore"
+  elif $CMD -w -t "$TABLE" -C "$parent" -j "$BYPASS" 2>/dev/null; then
+    continue
   fi
+  printf '%s\n' "-I $parent $pos -j $BYPASS" >> "$work/restore"
 done
 printf 'COMMIT\n' >> "$work/restore"
 # Defer signals across swap/commit so cleanup sees the completed operation,

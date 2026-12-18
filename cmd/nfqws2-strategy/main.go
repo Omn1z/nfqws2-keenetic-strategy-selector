@@ -202,7 +202,7 @@ func cmdServe(args []string) {
 		if err := a.RestoreNfqws2Bypass(); err != nil {
 			log.Printf("NFQUEUE bypass startup restore: %v", err)
 		}
-		a.RecoverNfqws2StartupStall(startupCtx)
+		a.WatchNfqws2Stalls(startupCtx)
 	}()
 
 	sigc := make(chan os.Signal, 1)

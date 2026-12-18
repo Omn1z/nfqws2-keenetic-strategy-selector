@@ -59,7 +59,9 @@ func runNDMC(binary, command string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, binary, "-c", command).CombinedOutput()
-	result := strings.TrimSpace(string(out))
+	// The first field's indentation identifies the bridge's own fields.
+	// Trimming spaces moves only "id:" to a different column from type/mac.
+	result := strings.Trim(string(out), "\r\n")
 	if err != nil {
 		return "", fmt.Errorf("Keenetic native MAC command: %w: %s", err, strs.LastLines(result, 4))
 	}
