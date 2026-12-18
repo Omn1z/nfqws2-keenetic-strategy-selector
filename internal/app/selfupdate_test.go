@@ -33,6 +33,15 @@ func TestSelfUpdateAvailable(t *testing.T) {
 		{"stable to matching prerelease", "v1.6.0", "v1.6.0-rc.1", false},
 		{"numeric minor comparison", "v1.9.0", "v1.10.0", true},
 		{"numeric patch comparison", "v1.3.19", "v1.3.9", false},
+		{"hotfix from stable", "v1.9.7", "v1.9.7.1", true},
+		{"hotfix from local panel", "v1.9.7+arp.1", "v1.9.7.1", true},
+		{"same hotfix", "v1.9.7.1", "v1.9.7.1", false},
+		{"hotfix to base", "v1.9.7.1", "v1.9.7", false},
+		{"numeric hotfix order", "v1.9.7.9", "v1.9.7.10", true},
+		{"no hotfix downgrade", "v1.9.7.10", "v1.9.7.9", false},
+		{"hotfix to later stable", "v1.9.7.10", "v1.9.8", true},
+		{"later stable to hotfix", "v1.9.8", "v1.9.7.10", false},
+		{"invalid hotfix", "v1.9.7", "v1.9.7.01", false},
 		{"numeric prerelease comparison", "v1.6.0-rc.2", "v1.6.0-rc.10", true},
 		{"build metadata ignored", "v1.6.0+local", "v1.6.0+release", false},
 		{"optional prefix", "1.6.0", "v1.6.0", false},
@@ -309,6 +318,10 @@ func TestPagesFallbackPreservesDevelopmentVersionProtection(t *testing.T) {
 
 func TestParseUpdateBootstrapFailsClosed(t *testing.T) {
 	manifest := updateTestManifest("binary")
+	hotfix := updateTestBootstrap("v1.9.7.1", manifest)
+	if tag, hash, err := parseUpdateBootstrap([]byte(hotfix)); err != nil || tag != "v1.9.7.1" || hash != updateTestDigest(manifest) {
+		t.Fatal("hotfix metadata was not preserved", err)
+	}
 	valid := updateTestBootstrap("v1.8.4", manifest)
 	for _, tc := range []struct {
 		name, text string
@@ -324,6 +337,10 @@ func TestParseUpdateBootstrapFailsClosed(t *testing.T) {
 		{"tag traversal", strings.Replace(valid, "v1.8.4", "v1.8.4/../../other", 1)},
 		{"prerelease", strings.Replace(valid, "v1.8.4", "v1.8.4-rc.1", 1)},
 		{"leading zero", strings.Replace(valid, "v1.8.4", "v01.8.4", 1)},
+		{"zero revision", updateTestBootstrap("v1.9.7.0", manifest)},
+		{"padded revision", updateTestBootstrap("v1.9.7.01", manifest)},
+		{"extra revision", updateTestBootstrap("v1.9.7.1.1", manifest)},
+		{"revision traversal", updateTestBootstrap("v1.9.7.1/..", manifest)},
 		{"missing tag", strings.Replace(valid, "RELEASE_TAG='v1.8.4'\n", "", 1)},
 		{"missing hash", strings.Replace(valid, updateTestDigest(manifest), "", 1)},
 		{"invalid hash", strings.Replace(valid, updateTestDigest(manifest), strings.Repeat("g", 64), 1)},

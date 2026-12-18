@@ -30,7 +30,7 @@ LICENSE_ASSETS = (
 )
 REQUIRED_ASSETS = ("install.sh", "SHA256SUMS") + PANEL_ASSETS + LICENSE_ASSETS
 OPTIONAL_ASSETS = ("AMNEZIAWG-LICENSE.txt",)
-TAG_RE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+TAG_RE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.([1-9][0-9]*))?\Z")
 CHECKSUM_RE = re.compile(r"([0-9a-fA-F]{64}) [ *]([A-Za-z0-9][A-Za-z0-9._-]*)\Z")
 TOKEN_RE = re.compile(r"@[A-Z][A-Z0-9_]*@")
 
@@ -39,11 +39,11 @@ class BuildError(Exception):
     """A fail-closed, user-readable build failure."""
 
 
-def release_version(tag: Any) -> tuple[int, int, int]:
+def release_version(tag: Any) -> tuple[int, int, int, int]:
     match = TAG_RE.fullmatch(tag) if isinstance(tag, str) else None
     if not match or len(tag) > 64:
-        raise BuildError("release tag must be a stable vMAJOR.MINOR.PATCH")
-    return tuple(int(part) for part in match.groups())
+        raise BuildError("release tag must be a stable vMAJOR.MINOR.PATCH[.REVISION]")
+    return tuple(int(part) for part in match.groups("0"))
 
 
 def validate_base_url(value: str) -> str:
@@ -61,7 +61,7 @@ def select_releases(latest: Any, recent: Any) -> list[dict[str, Any]]:
     latest_version = release_version(latest.get("tag_name"))
     if not isinstance(recent, list):
         raise BuildError("GitHub release list is malformed")
-    previous: dict[tuple[int, int, int], dict[str, Any]] = {}
+    previous: dict[tuple[int, int, int, int], dict[str, Any]] = {}
     for release in recent:
         if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
             continue

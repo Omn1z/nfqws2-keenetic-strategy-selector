@@ -171,7 +171,7 @@ func parseUpdateBootstrap(data []byte) (tag, manifestSHA256 string, err error) {
 		return "", "", fmt.Errorf("invalid bootstrap Pages URL")
 	}
 	tag = values["RELEASE_TAG"]
-	if !regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`).MatchString(tag) || len(tag) > 64 || !semver.IsValid(tag) {
+	if len(tag) > 64 || !stableReleaseTag.MatchString(tag) {
 		return "", "", fmt.Errorf("invalid bootstrap release tag")
 	}
 	manifestSHA256 = values["SHA256SUMS_SHA256"]
@@ -230,6 +230,11 @@ func checkPagesUpdate(ctx context.Context, client *http.Client) (UpdateInfo, err
 	return info, nil
 }
 
+// Stable releases optionally carry a positive, fourth numeric revision.
+// Only the first three components are SemVer. Use the original release tag
+// for downloads and for pinning the Pages manifest.
+var stableReleaseTag = regexp.MustCompile(`^(v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))(?:\.([1-9][0-9]*))?$`)
+
 // selfUpdateAvailable preserves the numeric version of development builds:
 // v1.6.0-dev can upgrade to v1.6.0, but must not be replaced by v1.5.0.
 // Unversioned local builds ("dev", a commit hash, etc.) can install a release.
@@ -245,6 +250,16 @@ func selfUpdateAvailable(current, latest string) bool {
 	if cmp := semver.Compare(latestVersion, currentVersion); cmp != 0 {
 		return cmp > 0
 	}
+	// Numeric revisions follow the base and any legacy letter revisions.
+	// Without leading zeros, digit count and lexical order compare integers
+	// without overflowing on 32-bit routers.
+	numeric := func(s string) bool { return s != "" && s[0] >= '0' && s[0] <= '9' }
+	if numeric(latestRevision) != numeric(currentRevision) {
+		return numeric(latestRevision)
+	}
+	if numeric(latestRevision) && len(latestRevision) != len(currentRevision) {
+		return len(latestRevision) > len(currentRevision)
+	}
 	return latestRevision > currentRevision
 }
 
@@ -255,6 +270,11 @@ func selfUpdateVersion(version string) (string, string) {
 	}
 	if semver.IsValid(version) {
 		return version, ""
+	}
+	if len(version) <= 64 {
+		if match := stableReleaseTag.FindStringSubmatch(version); match != nil {
+			return match[1], match[2]
+		}
 	}
 	// Historical release tags v1.4.1a and v1.4.1b were fixes published after
 	// v1.4.1. Keep that ordering without interpreting them as prereleases.

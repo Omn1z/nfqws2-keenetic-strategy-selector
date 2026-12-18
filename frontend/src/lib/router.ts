@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 /** The active tab from the first path segment (/lists → "lists"; "/" → fallback). */
 export function tabFromPath(valid: readonly string[], fallback: string): string {
   const seg = location.pathname.replace(/^\/+/, "").split("/")[0];
+  if ((seg === "arpspoof" || seg === "arp-block") && valid.includes("arp")) return "arp";
   return valid.includes(seg) ? seg : fallback;
 }
 

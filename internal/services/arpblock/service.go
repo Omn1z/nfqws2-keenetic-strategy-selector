@@ -1,5 +1,5 @@
-// Package arpblock controls native Wi-Fi client isolation. It deliberately does
-// not pretend that a MAC firewall can hide broadcasts on a shared LAN.
+// Package arpblock manages bridge ARP forwarding independently of Keenetic's
+// native Wi-Fi client isolation.
 package arpblock
 
 import (
@@ -10,21 +10,25 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"nfqws2strategy/internal/tools/store"
 )
 
 var ErrConflict = errors.New("настройки сегментов изменились; обновите данные и проверьте выбранный сегмент")
 
 type Segment struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Address  string   `json:"address"`
-	Members  []string `json:"members"`
-	SSIDs    []string `json:"ssids"`
-	Enabled  bool     `json:"enabled"`
-	Up       bool     `json:"up"`
-	Eligible bool     `json:"eligible"`
-	Reason   string   `json:"reason"`
-	Home     bool     `json:"home"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Address       string   `json:"address"`
+	Members       []string `json:"members"`
+	SSIDs         []string `json:"ssids"`
+	Enabled       bool     `json:"enabled"`
+	Up            bool     `json:"up"`
+	Eligible      bool     `json:"eligible"`
+	Reason        string   `json:"reason"`
+	Home          bool     `json:"home"`
+	Active        bool     `json:"active,omitempty"`
+	PeerIsolation bool     `json:"peer_isolation,omitempty"`
 }
 
 type Client struct {
@@ -53,9 +57,9 @@ type Change struct {
 
 type commandFunc func(context.Context, string) (string, error)
 
-// No startup mutation, background polling, firewall hooks, or packet processing:
-// Keenetic owns enforcement and persists the setting in its native config.
 type Service struct {
+	store    *store.Store
+	firewall bridgeFirewall
 	gate     chan struct{}
 	platform string
 	reason   string
@@ -64,9 +68,9 @@ type Service struct {
 	expires  time.Time
 }
 
-func New() *Service {
+func New(st *store.Store) *Service {
 	platform, reason, run := nativeBackend()
-	return &Service{gate: make(chan struct{}, 1), platform: platform, reason: reason, run: run}
+	return &Service{gate: make(chan struct{}, 1), platform: platform, reason: reason, run: run, store: st, firewall: systemFirewall{}}
 }
 
 func (s *Service) acquire(ctx context.Context) error {
@@ -229,18 +233,7 @@ func (s *Service) SetIsolation(ctx context.Context, change Change) (View, error)
 	if err != nil {
 		return v, err
 	}
-	if err = validateConfigTarget(b); err != nil {
-		return v, err
-	}
-	statusText, err := s.run(ctx, "show interface "+b.ID)
-	if err != nil {
-		return v, err
-	}
-	status, err := ParseKeeneticInterfaceStatus(statusText, b.ID)
-	if err != nil {
-		return v, err
-	}
-	if err = ValidatePeerIsolationTarget(b, status); err != nil {
+	if err = s.validateLiveBridge(ctx, b); err != nil {
 		return v, err
 	}
 	if b.PeerIsolation == change.Enabled {
@@ -277,6 +270,21 @@ func (s *Service) SetIsolation(ctx context.Context, change Change) (View, error)
 		return v, fmt.Errorf("%w; предыдущая настройка восстановлена", err)
 	}
 	return s.finish(applyCtx, confirmed, confirmedConfig), nil
+}
+
+func (s *Service) validateLiveBridge(ctx context.Context, b NativeBridgeConfig) error {
+	if err := validateConfigTarget(b); err != nil {
+		return err
+	}
+	raw, err := s.run(ctx, "show interface "+b.ID)
+	if err != nil {
+		return err
+	}
+	status, err := ParseKeeneticInterfaceStatus(raw, b.ID)
+	if err != nil {
+		return err
+	}
+	return ValidatePeerIsolationTarget(b, status)
 }
 
 func (s *Service) verify(ctx context.Context, id string, enabled bool) (View, NativeConfig, error) {

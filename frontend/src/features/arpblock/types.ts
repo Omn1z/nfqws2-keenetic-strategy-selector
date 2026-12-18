@@ -5,18 +5,12 @@ export interface ARPBlockSegment {
   members: string[];
   ssids: string[];
   enabled: boolean;
+  active?: boolean;
+  peer_isolation?: boolean;
   up: boolean;
   eligible: boolean;
   reason: string;
   home: boolean;
-}
-
-export interface ARPBlockClient {
-  mac: string;
-  ip: string;
-  hostname: string;
-  segment: string;
-  ap: string;
 }
 
 export interface ARPBlockView {
@@ -25,7 +19,6 @@ export interface ARPBlockView {
   reason: string;
   revision: string;
   segments: ARPBlockSegment[];
-  clients: ARPBlockClient[];
   checked_at: number;
 }
 

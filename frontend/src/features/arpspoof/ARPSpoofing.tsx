@@ -1,3 +1,4 @@
+import ARPFilter from "@/features/arpblock/ARPBlock";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { usePoll } from "@/lib/hooks";
@@ -20,7 +21,11 @@ const emptyConfig: ARPSpoofConfig = {
 
 const compactTime = (unix: number) => (unix ? new Date(unix * 1000).toLocaleString("ru-RU", { hour12: false }) : "-");
 
-export default function ARPSpoofing() {
+export default function ARP() {
+  return <><ARPFilter /><BridgeMAC /></>;
+}
+
+function BridgeMAC() {
   const [view, setView] = useState<ARPSpoofView | null>(null);
   const [form, setForm] = useState<ARPSpoofConfig>(emptyConfig);
   const [dirty, setDirty] = useState(false);
@@ -83,7 +88,7 @@ export default function ARPSpoofing() {
       setView(v);
       setForm(applyDefaults(v));
       setDirty(false);
-      toast(v.config.enabled ? "ARP Spoofing применен" : "ARP Spoofing выключен", "ok");
+      toast(v.config.enabled ? "MAC-адрес применён" : "Подмена MAC-адреса отключена", "ok");
     } catch (e) {
       toast((e as Error).message, "err");
     } finally {
@@ -98,7 +103,7 @@ export default function ARPSpoofing() {
       setView(v);
       setForm(applyDefaults(v));
       setDirty(false);
-      toast("ARP Spoofing выключен", "ok");
+      toast("Подмена MAC-адреса отключена", "ok");
     } catch (e) {
       toast((e as Error).message, "err");
     } finally {
@@ -113,7 +118,7 @@ export default function ARPSpoofing() {
 
   return (
     <Card
-      title="ARP Spoofing"
+      title="MAC-адрес роутера"
       sub={view.config.mac || "MAC LAN-моста"}
       head={
         <div className="flex flex-wrap items-center justify-end gap-2">

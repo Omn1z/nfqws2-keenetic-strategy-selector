@@ -4,14 +4,27 @@ import { canApplyARPBlockIsolation, editARPBlockIsolation, emptyARPBlockEditor, 
 import type { ARPBlockView } from "./types";
 
 const fixture = (): ARPBlockView => ({
-  platform: "keenetic", supported: true, reason: "", revision: "first", checked_at: 1, clients: [],
+  platform: "keenetic", supported: true, reason: "", revision: "first", checked_at: 1,
   segments: [
     { id: "Bridge0", name: "Домашняя сеть", address: "192.168.3.1", members: ["WifiMaster0/AccessPoint0"], ssids: ["Home"], enabled: false, up: true, eligible: true, reason: "", home: true },
     { id: "Bridge1", name: "IoT", address: "192.168.4.1", members: ["WifiMaster0/AccessPoint1"], ssids: ["IoT"], enabled: true, up: true, eligible: true, reason: "", home: false },
   ],
 });
 
-test("ARP Block starts with observed state and sends only the selected segment and revision", () => {
+test("A temporary ARP filter can be saved or removed, and the home segment is selected first", () => {
+  const view = fixture();
+  view.segments.reverse();
+  view.segments[1].active = true;
+  const state = receiveARPBlockView(emptyARPBlockEditor, view);
+  assert.equal(state.selected, "Bridge0");
+  for (const enabled of [true, false]) {
+    const changed = editARPBlockIsolation(state, enabled);
+    assert.deepEqual(changed.draft, {segment: "Bridge0", enabled, revision: "first"});
+    assert.equal(canApplyARPBlockIsolation(changed), true);
+  }
+});
+
+test("ARP filter starts with observed state and sends only the selected segment and revision", () => {
   const initial = receiveARPBlockView(emptyARPBlockEditor, fixture());
   assert.equal(initial.selected, "Bridge0");
   assert.equal(initial.draft, null);
@@ -23,7 +36,7 @@ test("ARP Block starts with observed state and sends only the selected segment a
   assert.equal(editARPBlockIsolation(edited, false).draft, null);
 });
 
-test("ARP Block refresh retains a dirty selection and detects configuration conflicts", () => {
+test("ARP filter refresh retains a dirty selection and detects configuration conflicts", () => {
   let state = receiveARPBlockView(emptyARPBlockEditor, fixture());
   state = editARPBlockIsolation({ ...state, selected: "Bridge1" }, false);
   const draft = state.draft;
@@ -39,7 +52,7 @@ test("ARP Block refresh retains a dirty selection and detects configuration conf
   assert.deepEqual(editARPBlockIsolation(reviewed, false).draft, { segment: "Bridge1", enabled: false, revision: "changed" });
 });
 
-test("ARP Block preserves a removed draft target without applying it to another segment", () => {
+test("ARP filter preserves a removed draft target without applying it to another segment", () => {
   const state = editARPBlockIsolation(receiveARPBlockView(emptyARPBlockEditor, fixture()), true);
   const view = fixture();
   view.segments = view.segments.slice(1);
@@ -52,7 +65,7 @@ test("ARP Block preserves a removed draft target without applying it to another 
   assert.equal(reset.draft, null);
 });
 
-test("ARP Block cannot apply unsupported, unavailable, unversioned, or mismatched targets", () => {
+test("ARP filter cannot apply unsupported, unavailable, unversioned, or mismatched targets", () => {
   const ready = editARPBlockIsolation(receiveARPBlockView(emptyARPBlockEditor, fixture()), true);
   for (const view of [
     { ...fixture(), supported: false },
@@ -68,7 +81,7 @@ test("ARP Block cannot apply unsupported, unavailable, unversioned, or mismatche
   assert.equal(canApplyARPBlockIsolation({ ...ready, draft: { ...ready.draft!, revision: "" } }), false);
 });
 
-test("ARP Block clean refresh reflects changes and prefers an eligible segment on initial load", () => {
+test("ARP filter clean refresh reflects changes and prefers an eligible segment on initial load", () => {
   const view = fixture();
   view.segments[0].eligible = false;
   const state = receiveARPBlockView(emptyARPBlockEditor, view);

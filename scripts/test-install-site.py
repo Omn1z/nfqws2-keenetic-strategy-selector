@@ -91,6 +91,17 @@ class InstallSiteTests(unittest.TestCase):
         self.assertTrue((self.output / ".nojekyll").is_file())
         self.assertIn("ADGUARD-URLFILTER-LICENSE.txt", (self.output / "index.html").read_text(encoding="utf-8"))
 
+    def test_numeric_hotfix_preserves_base_and_pins_exact_tag(self):
+        release, files = release_fixture("v1.9.7.1")
+        previous, base = release_fixture("v1.9.7")
+        self.client.latest = release
+        self.client.recent = [release, previous, *self.client.recent]
+        self.client.files.update({"v1.9.7.1": files, "v1.9.7": base})
+        self.assertEqual(self.build(), ["v1.9.7.1", "v1.9.7"])
+        self.assertIn("TAG='v1.9.7.1'", (self.output / "install.sh").read_text())
+        self.assertLess(site.release_version("v1.9.7.9"), site.release_version("v1.9.7.10"))
+        self.assertLess(site.release_version("v1.9.7.10"), site.release_version("v1.9.8"))
+
     def test_empty_output_directory_is_supported(self):
         self.output.mkdir()
         self.build()
@@ -145,7 +156,8 @@ class InstallSiteTests(unittest.TestCase):
                 site.parse_checksums(("a" * 64 + "  " + name + "\n").encode())
 
     def test_invalid_latest_tags_cannot_be_paths_or_shell(self):
-        for tag in ("../v1.7.1", "v1.7.1-rc1", "v01.7.1", "v1.7.1'", "v1.7.1\n", None):
+        for tag in ("../v1.7.1", "v1.7.1-rc1", "v01.7.1", "v1.7.1'", "v1.7.1\n", None,
+                    "v1.9.7.0", "v1.9.7.01", "v1.9.7.1.2", "v1.9.7.1/.."):
             with self.subTest(tag=tag), self.assertRaises(site.BuildError):
                 release = copy.deepcopy(self.client.latest)
                 release["tag_name"] = tag

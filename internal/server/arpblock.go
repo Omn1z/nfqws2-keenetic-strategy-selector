@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,14 @@ import (
 )
 
 func (s *Server) getARPBlock(w http.ResponseWriter, r *http.Request) {
+	s.readARP(w, r, s.app.ARPBlockView)
+}
+func (s *Server) getARPFilter(w http.ResponseWriter, r *http.Request) {
+	s.readARP(w, r, s.app.ARPFilterView)
+}
+func (s *Server) readARP(w http.ResponseWriter, r *http.Request, read func(context.Context) (arpblock.View, error)) {
 	w.Header().Set("Cache-Control", "no-store")
-	v, err := s.app.ARPBlockView(r.Context())
+	v, err := read(r.Context())
 	if err != nil {
 		httpErr(w, http.StatusServiceUnavailable, err)
 		return
@@ -20,6 +27,12 @@ func (s *Server) getARPBlock(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setARPBlockIsolation(w http.ResponseWriter, r *http.Request) {
+	s.changeARP(w, r, s.app.SetARPBlockIsolation)
+}
+func (s *Server) setARPFilter(w http.ResponseWriter, r *http.Request) {
+	s.changeARP(w, r, s.app.SetARPFilter)
+}
+func (s *Server) changeARP(w http.ResponseWriter, r *http.Request, apply func(context.Context, arpblock.Change) (arpblock.View, error)) {
 	w.Header().Set("Cache-Control", "no-store")
 	var in struct {
 		Segment  string `json:"segment"`
@@ -37,7 +50,7 @@ func (s *Server) setARPBlockIsolation(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, fmt.Errorf("нужны segment, enabled и revision текущей конфигурации"))
 		return
 	}
-	v, err := s.app.SetARPBlockIsolation(r.Context(), arpblock.Change{Segment: in.Segment, Enabled: *in.Enabled, Revision: in.Revision})
+	v, err := apply(r.Context(), arpblock.Change{Segment: in.Segment, Enabled: *in.Enabled, Revision: in.Revision})
 	if err != nil {
 		code := http.StatusBadRequest
 		if errors.Is(err, arpblock.ErrConflict) {

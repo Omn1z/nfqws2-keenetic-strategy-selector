@@ -25,5 +25,11 @@ func TestARPBlockMutationRequiresExplicitBooleanAndRevision(t *testing.T) {
 		if w.Code != 400 {
 			t.Fatalf("accepted invalid mutation: %d", w.Code)
 		}
+		r = httptest.NewRequest("POST", "/api/arp/filter", strings.NewReader(body))
+		w = httptest.NewRecorder()
+		(&Server{}).setARPFilter(w, r)
+		if w.Code != 400 {
+			t.Fatalf("accepted invalid filter mutation: %d", w.Code)
+		}
 	}
 }

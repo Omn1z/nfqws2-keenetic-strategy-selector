@@ -12,7 +12,8 @@ export const emptyARPBlockEditor: ARPBlockEditor = { view: null, selected: "", d
 export function receiveARPBlockView(state: ARPBlockEditor, view: ARPBlockView): ARPBlockEditor {
   const selected = state.draft || view.segments.some(segment => segment.id === state.selected)
     ? state.selected
-    : (view.segments.find(segment => segment.eligible) ?? view.segments[0])?.id ?? "";
+    : (view.segments.find(segment => segment.home && segment.eligible)
+      ?? view.segments.find(segment => segment.eligible) ?? view.segments[0])?.id ?? "";
   return { ...state, view, selected };
 }
 
@@ -24,12 +25,14 @@ export function editARPBlockIsolation(state: ARPBlockEditor, enabled: boolean): 
   if (state.draft && state.draft.revision !== state.view.revision) return state;
   return {
     ...state,
-    draft: segment.enabled === enabled ? null : { segment: segment.id, enabled, revision: state.view.revision },
+    draft: segment.enabled === enabled && !(!enabled && segment.active)
+      ? null : { segment: segment.id, enabled, revision: state.view.revision },
   };
 }
 
 export function canApplyARPBlockIsolation(state: ARPBlockEditor): boolean {
   const segment = state.view?.segments.find(item => item.id === state.draft?.segment);
   return !!(state.view?.supported && state.draft?.revision && state.draft.revision === state.view.revision
-    && segment?.eligible && segment.id === state.selected && segment.enabled !== state.draft.enabled);
+    && segment?.eligible && segment.id === state.selected
+    && (segment.enabled !== state.draft.enabled || (!state.draft.enabled && segment.active)));
 }

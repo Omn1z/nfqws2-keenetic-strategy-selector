@@ -103,7 +103,7 @@ func New(cfg *config.Config) (*App, error) {
 	a.proxy = proxy.New(st)
 	a.portfwd = portforward.New(cfg, st)
 	a.arpspoof = arpspoof.New(cfg, st)
-	a.arpblock = arpblock.New()
+	a.arpblock = arpblock.New(st)
 	a.awgroute = awgroute.New(cfg, st) // creates the manager; may autostart the tunnel + re-apply committed routing
 	a.nfqws2.SetTransportEndpointProvider(a.awgroute.ClientEndpointCandidates)
 	// Recovery already holds its operation lock. This hook only refreshes the
@@ -140,6 +140,9 @@ func New(cfg *config.Config) (*App, error) {
 	a.initAutomation()
 	if err := a.arpspoof.Apply(); err != nil {
 		logbuf.Append("arp-spoofing", "warn", err.Error())
+	}
+	if err := a.arpblock.RestoreFilters(); err != nil {
+		logbuf.Append("arp-filter", "warn", err.Error())
 	}
 	a.awgroute.StartClientSupervisor()
 	// Open Telegram listeners and warm their TLS pools only after the startup
